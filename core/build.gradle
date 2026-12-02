@@ -12,7 +12,13 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-test { useJUnitPlatform() }
+test {
+    useJUnitPlatform()
+    // LangTest reads the game text files of the three versions: a change there must run the tests again
+    inputs.files('../mod/src/main/resources/assets/checkengine/lang/en_us.json',
+            '../mod-26/src/main/resources/assets/checkengine/lang/en_us.json',
+            '../forge-mod/src/main/resources/assets/checkengine/lang/en_us.json')
+}
 
 // The Forge 1.20.1 mod runs on Java 17, so the shared core must too.
 tasks.withType(JavaCompile).configureEach { options.release = 17 }
@@ -20,4 +26,10 @@ tasks.withType(JavaCompile).configureEach { options.release = 17 }
 // The Known Crash Library lives at the repo root (easy to find and edit on GitHub); every jar carries a copy.
 processResources {
     from(rootProject.file('known-crashes.json')) { into 'checkengine/core/crash' }
+}
+
+// The game screens' text file goes into every jar too: the window before loading and the command line use the
+// sentences they share with the game screens from it ("@key" in the core file), so no sentence is written twice.
+processResources {
+    from(rootProject.file('mod/src/main/resources/assets/checkengine/lang')) { into 'checkengine/text/game' }
 }

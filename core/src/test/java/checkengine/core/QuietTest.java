@@ -22,7 +22,7 @@ class QuietTest {
     Path folder;
 
     private static Finding warn(String title) {
-        return new Finding(Severity.WARNING, "x", title, "", "", List.of());
+        return new Finding(Severity.WARNING, "x", title, "", "", List.of()).about(title);
     }
 
     @Test
@@ -32,6 +32,25 @@ class QuietTest {
         assertEquals(List.of(b), Quiet.toShow(folder, List.of(a, b)), "a new warning shows only itself");
         Quiet.gotIt(folder, List.of(b));
         assertEquals(List.of(), Quiet.toShow(folder, List.of(a, b)));
+    }
+
+    /** SETTINGS, Hidden warnings: the list of what was hidden, one back with Show again, all back with Show all again. */
+    @Test
+    void aHiddenWarningComesBackWithShowAgain(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        Finding a = warn("Demo Gadgets and Demo Machines both add a Crusher"), b = warn("Demo Storage is missing its config file"),
+                c = warn("2 zoom mods: Zoom A and Zoom B");
+        List<Finding> all = List.of(a, b, c);
+        Quiet.gotIt(dir, all);
+        assertEquals(List.of(a.key(), b.key(), c.key()), Quiet.hiddenKeys(dir, all));
+        assertEquals(List.of(), Quiet.toShow(dir, all));
+        Quiet.showAgain(dir, all, b.key());
+        assertEquals(List.of(a.key(), c.key()), Quiet.hiddenKeys(dir, all));
+        assertEquals(List.of(b), Quiet.toShow(dir, all));
+        Quiet.showAgain(dir, all, "no-such-warning");
+        assertEquals(2, Quiet.hiddenKeys(dir, all).size());
+        Quiet.showAllAgain(dir, all);
+        assertEquals(List.of(), Quiet.hiddenKeys(dir, all));
+        assertEquals(all, Quiet.toShow(dir, all));
     }
 
     @Test

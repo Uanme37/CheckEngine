@@ -1,38 +1,36 @@
 package checkengine.client;
 
-import checkengine.ui.DashScreen;
-import static checkengine.ui.DashScreen.AMBER;
-import static checkengine.ui.DashScreen.GREEN;
-import static checkengine.ui.DashScreen.GREY;
-import static checkengine.ui.DashScreen.RED;
-
 import checkengine.BootCheck;
 import checkengine.CheckEngine;
-import checkengine.ui.DashScreen.Btn;
-import checkengine.ui.DashScreen.Line;
-import checkengine.ui.DashScreen.Section;
 import checkengine.core.crash.CrashDoctor.LastCrash;
 import checkengine.core.strip.StripMine;
 import checkengine.core.strip.StripMineHelper;
+import checkengine.core.ui.kit.Card;
+import checkengine.core.ui.kit.Card.Block;
+import checkengine.core.ui.kit.Kit;
+import checkengine.ui.CardScreen;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.neoforged.fml.loading.FMLPaths;
 
-/** Misfire's screens: starting a search from Mechanic, each round on the title screen, and the result. */
+/**
+ * Find the Bad Mod's pages: starting a search from Crash Help, each round on the title screen, and the result. Each
+ * is one card without tabs; the button to press next is the copper one.
+ */
 final class StripMineScreens {
     /** Our own screen, so going back to the title screen from it doesn't show it again. */
     static Screen showing;
     /** True while our screen waits for an answer (26.1 may try to open the title screen over it). */
     static boolean open;
-
-    private static final String HEADLINE = "MISFIRE";
 
     private StripMineScreens() {}
 
@@ -49,38 +47,53 @@ final class StripMineScreens {
         Minecraft.getInstance().setScreen(s);
     }
 
-    /** "Find the mod behind this crash?" from the Mechanic screen. */
+    /** "FIND THE BAD MOD", from the feature's name. */
+    private static String name() {
+        return tr("checkengine.crash.find").toUpperCase(Locale.ROOT);
+    }
+
+    private static Card.Button button(String id, String key) {
+        return new Card.Button(id, tr(key));
+    }
+
+    /** A heading and its lines; the first line bright, the rest grey. */
+    private static void part(List<Block> body, String heading, String... lines) {
+        if (!body.isEmpty()) body.add(new Card.Gap(4));
+        body.add(new Card.Heading(heading));
+        for (int i = 0; i < lines.length; i++) body.add(new Card.Para(lines[i], i == 0 ? Kit.TEXT : Kit.MUTED));
+    }
+
+    /** "Find the mod behind this crash?" from the Crash Help screen. */
     static Screen confirmStart(Screen back, LastCrash crash) {
         return confirmStart(back, crash, false);
     }
 
     private static Screen confirmStart(Screen back, LastCrash crash, boolean stillLocked) {
-        // No mod changed since the pack last worked, but several configs did: search those instead.
+        // No mod changed since the modpack last worked, but several configs did: search those instead.
         List<String> configs = checkengine.core.strip.ConfigStrip.suspects(game(),
                 BootCheck.outputFolder(), crash.changes());
         if (!configs.isEmpty()) return confirmConfigs(back, crash, configs);
         int mods = countMods();
         int rounds = mods <= 1 ? 1 : 32 - Integer.numberOfLeadingZeros(mods - 1);
-        List<Section> sections = new ArrayList<>();
+        List<Block> body = new ArrayList<>();
         if (StripMine.lockedByCurseForge(game())) {
-            List<Line> unlock = new ArrayList<>(List.of(
-                    Line.text("CurseForge has this modpack locked, so it would put switched-off mods straight back."),
-                    Line.text(StripMine.UNLOCK_STEPS)));
-            if (stillLocked) unlock.add(Line.strong("Still locked: turn on \"Allow content management\" first."));
-            sections.add(new Section("FIRST: LET MISFIRE CHANGE THIS MODPACK", RED, "!", unlock));
+            body.add(new Card.Lamp(Card.LampKind.CRASHED, tr("checkengine.find.unlock"), Kit.RED));
+            body.add(new Card.Gap(2));
+            body.add(new Card.Para(tr("checkengine.find.unlock.why"), Kit.TEXT));
+            body.add(new Card.Para(StripMine.UNLOCK_STEPS, Kit.TEXT));
+            if (stillLocked) body.add(new Card.Para(tr("checkengine.find.unlock.still"), Kit.AMBER));
+            body.add(new Card.Gap(4));
+            body.add(new Card.Divider());
         }
-        sections.add(new Section("HOW IT WORKS", AMBER, "?", DashScreen.lines(
-                "Check Engine switches off half of your mods, and you launch.",
-                "It crashes: the faulty mod is still on. No crash: it's in the half that was off.",
-                "Mods you changed lately are tested first.")));
-        sections.add(new Section("SAFE", GREEN, "✓", DashScreen.lines(
-                "Nothing is deleted: mods are renamed to .disabled and switched back on at the end.",
-                "You can stop any time from the title screen, and every mod goes back.")));
-        sections.add(new Section("WHAT HAPPENS NOW", GREY, "»", DashScreen.lines(
-                "The game closes. Press Play again to start round 1. About " + rounds + " launches for " + mods
-                        + " mods, fewer if you changed mods lately.")));
-        return show(new DashScreen(AMBER, "MISFIRE: FIND THE FAULTY MOD", null, null, sections, List.of(
-                new Btn("Quit and start", () -> {
+        part(body, tr("checkengine.find.how"), tr("checkengine.find.how.1"), tr("checkengine.find.how.2"), tr("checkengine.find.how.3"));
+        part(body, tr("checkengine.find.now"), tr("checkengine.find.now.text", rounds, mods));
+        body.add(new Card.Gap(5));
+        body.add(new Card.Lamp(Card.LampKind.WORKED, tr("checkengine.find.safe.1"), Kit.TEXT, "\n" + tr("checkengine.find.safe.2"), Kit.MUTED));
+        Runnable cancel = () -> go(back);
+        return show(CardScreen.page(Kit.Icon.AMBER_LAMP, name(), tr("checkengine.find.start.sub"), Kit.MUTED, body,
+                List.of(button("start", "checkengine.find.start")), true, List.of(button("close", "checkengine.screen.cancel")), cancel)
+                .on("close", cancel)
+                .on("start", () -> {
                     if (StripMine.lockedByCurseForge(game())) { // checked again: the app saves the switch right away
                         go(confirmStart(back, crash, true));
                         return;
@@ -92,26 +105,27 @@ final class StripMineScreens {
                         StripMineHelper.launch(game(), mods(), BootCheck.outputFolder());
                         Minecraft.getInstance().stop();
                     } catch (IOException e) {
-                        CheckEngine.LOGGER.warn("Check Engine: couldn't start Misfire", e);
+                        CheckEngine.LOGGER.warn("Check Engine: couldn't start Find the Bad Mod", e);
                         go(back);
                     }
-                }, true),
-                new Btn("Cancel", () -> go(back), false)), () -> go(back)).from(back));
+                }));
     }
 
-    /** "Find the bad config?": like the mod search, over the config files changed since the pack last worked. */
+    /** "Find the bad config?": like the mod search, over the config files changed since the modpack last worked. */
     private static Screen confirmConfigs(Screen back, LastCrash crash, List<String> configs) {
         int rounds = 32 - Integer.numberOfLeadingZeros(configs.size() - 1);
-        return show(new DashScreen(AMBER, "MISFIRE: FIND THE BAD CONFIG", null, null, List.of(
-                new Section("HOW IT WORKS", AMBER, "?", DashScreen.lines(
-                        "No mod changed since the modpack last worked, but " + configs.size() + " config files did.",
-                        "Check Engine puts half of them back as they were then, and you launch.")),
-                new Section("SAFE", GREEN, "✓", DashScreen.lines(
-                        "Your own versions wait in checkengine/config-strip and all come back at the end.",
-                        "You can stop any time from the title screen.")),
-                new Section("WHAT HAPPENS NOW", GREY, "»", DashScreen.lines(
-                        "The game closes. Press Play again to start round 1. About " + rounds + " launches."))),
-                List.of(new Btn("Quit and start", () -> {
+        List<Block> body = new ArrayList<>();
+        part(body, tr("checkengine.find.how"), tr("checkengine.find.config.how.1", configs.size()), tr("checkengine.find.config.how.2"));
+        part(body, tr("checkengine.find.now"), tr("checkengine.find.config.now", rounds));
+        body.add(new Card.Gap(5));
+        body.add(new Card.Lamp(Card.LampKind.WORKED, tr("checkengine.find.config.safe.1"), Kit.TEXT,
+                "\n" + tr("checkengine.find.config.safe.2"), Kit.MUTED));
+        Runnable cancel = () -> go(back);
+        return show(CardScreen.page(Kit.Icon.AMBER_LAMP, tr("checkengine.find.config.name").toUpperCase(Locale.ROOT),
+                tr("checkengine.find.config.sub"), Kit.MUTED, body, List.of(button("start", "checkengine.find.start")), true,
+                List.of(button("close", "checkengine.screen.cancel")), cancel)
+                .on("close", cancel)
+                .on("start", () -> {
                     open = false;
                     try {
                         checkengine.core.strip.ConfigStrip.start(game(), BootCheck.outputFolder(),
@@ -120,18 +134,31 @@ final class StripMineScreens {
                         StripMineHelper.launch(game(), mods(), BootCheck.outputFolder());
                         Minecraft.getInstance().stop();
                     } catch (IOException e) {
-                        CheckEngine.LOGGER.warn("Check Engine: couldn't start Misfire", e);
+                        CheckEngine.LOGGER.warn("Check Engine: couldn't start Find the Bad Config", e);
                         go(back);
                     }
-                }, true), new Btn("Cancel", () -> go(back), false)), () -> go(back)).from(back));
+                }));
     }
 
-    /** "12 mods are switched off" / "3 config files are back to how they were" */
+    /** "12 mods are switched off." / "3 config files are back to how they were when the modpack last worked." */
     private static String offText(StripMine.State s) {
         // NeoForge 26.1: a jar still locked isn't renamed, the loader skips it, so it's off all the same
         int n = s.disabled().size() + (s.configs() ? 0 : StripMine.lockedOn(mods(), BootCheck.outputFolder()).size());
-        return s.configs() ? n + " config file" + (n == 1 ? " is" : "s are") + " back to how " + (n == 1 ? "it was"
-                : "they were") + " when the modpack last worked" : n + (n == 1 ? " mod is" : " mods are") + " switched off";
+        String key = s.configs() ? "checkengine.find.off.configs" : "checkengine.find.off.mods";
+        return n == 1 ? tr(key + ".one") : tr(key + ".many", n);
+    }
+
+    private static String roundsToGo(String key, int rounds, Object... first) {
+        Object[] args = new Object[first.length + (rounds == 1 ? 0 : 1)];
+        System.arraycopy(first, 0, args, 0, first.length);
+        if (rounds != 1) args[first.length] = rounds;
+        return tr(key + (rounds == 1 ? ".one" : ".many"), args);
+    }
+
+    /** The row that stops the search, at the foot of each round's page. */
+    private static void stopRow(List<Block> body) {
+        body.add(new Card.Gap(5));
+        body.add(new Card.Row("stop", tr("checkengine.find.stop"), tr("checkengine.find.stop.summary")));
     }
 
     /** The title screen during a search, or null when there's nothing to show. */
@@ -141,47 +168,45 @@ final class StripMineScreens {
         if (done != null) return result(title, done);
         StripMine.State s = StripMine.running(folder);
         if (s == null || (previous != null && previous == showing)) return null;
-        String code = "ROUND " + s.round();
+        List<Block> body = new ArrayList<>();
         if (s.startup()) {
             StripMine.markWorked(folder);
-            // No crash: the faulty mod is one of the suspects that were switched off this round.
+            // No crash: the bad mod is one of the suspects that were switched off this round.
             int after = (int) s.suspects().stream().filter(s.toDisable()::contains).count();
             int roundsAfter = after <= 1 ? 0 : 32 - Integer.numberOfLeadingZeros(after - 1);
-            Screen[] self = new Screen[1];
-            self[0] = new DashScreen(AMBER, HEADLINE + ": NO CRASH THIS ROUND", code,
-                    after <= 1 ? "FOUND" : after + " SUSPECTS LEFT", List.of(
-                    new Section("THIS ROUND", GREEN, "✓", List.of(
-                            Line.strong("With " + offText(s) + ", the modpack loads fine."),
-                            Line.dim(s.configs() ? "So the bad config is one of those."
-                                    : "So the faulty mod is one of the mods that were off."))),
-                    new Section("WHAT TO DO", AMBER, "»", List.of(Line.text(after <= 1
-                            ? "That's the one. Quit the game and press Play to see which mod it is."
-                            : "Quit the game and press Play again for round " + (s.round() + 1) + ". About "
-                                    + roundsAfter + (roundsAfter == 1 ? " round" : " rounds") + " to go.")))), List.of(
-                    new Btn("Quit", () -> {
-                        open = false;
-                        Minecraft.getInstance().stop();
-                    }, true),
-                    new Btn("Stop Misfire", () -> askStop(self[0], title), false)),
-                    () -> askStop(self[0], title));
+            body.add(new Card.Lamp(Card.LampKind.WORKED, offText(s) + " " + tr("checkengine.find.nocrash.fine"), Kit.TEXT,
+                    "\n" + tr(s.configs() ? "checkengine.find.nocrash.so.config" : "checkengine.find.nocrash.so.mod"), Kit.MUTED));
+            body.add(new Card.Gap(4));
+            body.add(new Card.Para(after <= 1 ? tr("checkengine.find.nocrash.found")
+                    : roundsToGo("checkengine.find.nocrash.next", roundsAfter, s.round() + 1), Kit.TEXT));
+            stopRow(body);
+            CardScreen[] self = new CardScreen[1];
+            self[0] = CardScreen.page(Kit.Icon.GREEN_LAMP, name() + ": " + tr("checkengine.find.nocrash.title"),
+                    tr("checkengine.find.round", s.round()) + ", " + (after <= 1 ? tr("checkengine.find.suspects.found")
+                            : tr("checkengine.find.suspects", after)), Kit.GREEN, body,
+                    List.of(button("quit", "checkengine.screen.quit")), true, List.of(), () -> askStop(self[0], title));
+            self[0].on("quit", () -> {
+                open = false;
+                Minecraft.getInstance().stop();
+            }).on("stop", () -> askStop(self[0], title));
             return show(self[0]);
         }
-        Screen[] self = new Screen[1];
-        self[0] = new DashScreen(AMBER, HEADLINE + ": PLAY TO TEST", code, s.suspects().size() + " SUSPECTS LEFT",
-                List.of(new Section("THIS ROUND", AMBER, "!", List.of(
-                                Line.strong(offText(s) + "."),
-                                Line.text("Play and do what crashed before."))),
-                        new Section("WHAT TO DO", GREEN, "»", DashScreen.lines(
-                                "It crashes: just press Play again.",
-                                "It doesn't: come back here and press No crash. About " + s.roundsLeft()
-                                        + (s.roundsLeft() == 1 ? " round" : " rounds") + " to go."))), List.of(
-                new Btn("No crash: next round", () -> {
-                    open = false;
-                    StripMine.markWorked(folder);
-                    Minecraft.getInstance().stop();
-                }, true),
-                new Btn("Continue", () -> go(title), true),
-                new Btn("Stop Misfire", () -> askStop(self[0], title), false)), () -> go(title));
+        body.add(new Card.Lamp(Card.LampKind.WARNING, offText(s), Kit.TEXT, "\n" + tr("checkengine.find.play.do"), Kit.TEXT));
+        body.add(new Card.Gap(4));
+        body.add(new Card.Para(tr("checkengine.find.play.crash"), Kit.MUTED));
+        body.add(new Card.Para(roundsToGo("checkengine.find.play.nocrash", s.roundsLeft()), Kit.MUTED));
+        stopRow(body);
+        CardScreen[] self = new CardScreen[1];
+        // no copper here: what comes next is playing, and "No crash" is only right after a test
+        self[0] = CardScreen.page(Kit.Icon.AMBER_LAMP, name() + ": " + tr("checkengine.find.play.title"),
+                tr("checkengine.find.round", s.round()) + ", " + tr("checkengine.find.suspects", s.suspects().size()), Kit.AMBER, body,
+                List.of(button("nocrash", "checkengine.find.play.button")), false,
+                List.of(button("close", "checkengine.screen.continue")), () -> go(title));
+        self[0].on("close", () -> go(title)).on("nocrash", () -> {
+            open = false;
+            StripMine.markWorked(folder);
+            Minecraft.getInstance().stop();
+        }).on("stop", () -> askStop(self[0], title));
         return show(self[0]);
     }
 
@@ -194,28 +219,30 @@ final class StripMineScreens {
                 // shown again next time; harmless
             }
         };
-        List<Section> sections = new ArrayList<>();
-        List<Btn> buttons = new ArrayList<>();
+        Runnable leave = () -> {
+            done.run();
+            go(title);
+        };
+        List<Block> body = new ArrayList<>();
+        List<Card.Button> left = new ArrayList<>();
+        Runnable fix = null;
+        String rounds = s.round() == 1 ? tr("checkengine.find.result.rounds.one") : tr("checkengine.find.result.rounds.many", s.round());
         if (found != null && s.configs()) {
-            sections.add(new Section("THE BAD CONFIG", GREEN, "✓", List.of(Line.strong(found),
-                    Line.dim(s.crash().isEmpty() ? "With its old version, the modpack doesn't crash."
-                            : "The crash: " + s.crash()),
-                    Line.dim("Found in " + s.round() + (s.round() == 1 ? " round." : " rounds.") + " Every config file is back as you had it."))));
-            sections.add(new Section("FIX", GREEN, "✓", DashScreen.lines(
-                    "Put back its version from when the modpack last worked. Yours is kept in "
-                            + "checkengine/config-undo-<date>, nothing is deleted.",
-                    "Or open it and undo your last edit there.")));
-            buttons.add(new Btn("Put the old one back and quit", () -> {
+            body.add(new Card.Lamp(Card.LampKind.WORKED, found, Kit.TEXT, "\n" + (s.crash().isEmpty()
+                    ? tr("checkengine.find.result.config.nocrash") : tr("checkengine.find.result.crash", s.crash())), Kit.MUTED,
+                    "\n" + rounds + " " + tr("checkengine.find.result.configs_back"), Kit.MUTED));
+            part(body, tr("checkengine.crash.tab.fix"), tr("checkengine.find.fix.config"), tr("checkengine.find.fix.config.or"));
+            left.add(button("fix", "checkengine.find.fix.config.button"));
+            fix = () -> {
                 done.run();
                 try {
-                    checkengine.core.scan.ConfigCheckpoint.restoreOne(game(), BootCheck.outputFolder(),
-                            found);
+                    checkengine.core.scan.ConfigCheckpoint.restoreOne(game(), BootCheck.outputFolder(), found);
                 } catch (IOException e) {
                     CheckEngine.LOGGER.warn("Check Engine: couldn't put the config back", e);
                 }
                 open = false;
                 Minecraft.getInstance().stop();
-            }, true));
+            };
         } else if (found != null) {
             List<String> off = List.of(found);
             try {
@@ -224,15 +251,13 @@ final class StripMineScreens {
                 // just the jar
             }
             List<String> plan = off;
-            sections.add(new Section("THE FAULTY MOD", GREEN, "✓", List.of(Line.strong(found),
-                    Line.dim(s.crash().isEmpty() ? "With it switched off, the modpack doesn't crash."
-                            : "The crash: " + s.crash()),
-                    Line.dim("Found in " + s.round() + (s.round() == 1 ? " round." : " rounds.") + " Every mod is switched back on."))));
-            sections.add(new Section("FIX", GREEN, "✓", DashScreen.lines(
-                    "Switch it off: renamed to .disabled, nothing is deleted" + (plan.size() > 1 ? " (with the "
-                            + (plan.size() - 1) + " mods that need it)." : "."),
-                    "Or update it, or send the crash report to its author.")));
-            buttons.add(new Btn("Switch it off and quit", () -> {
+            body.add(new Card.Lamp(Card.LampKind.WORKED, found, Kit.TEXT, "\n" + (s.crash().isEmpty()
+                    ? tr("checkengine.find.result.mod.nocrash") : tr("checkengine.find.result.crash", checkengine.core.strip.StripMine.crashWithNames(s.crash(), mods()))), Kit.MUTED,
+                    "\n" + rounds + " " + tr("checkengine.find.result.mods_back"), Kit.MUTED));
+            part(body, tr("checkengine.crash.tab.fix"), plan.size() > 1 ? tr("checkengine.find.fix.mod.with", plan.size() - 1)
+                    : tr("checkengine.find.fix.mod"), tr("checkengine.find.fix.mod.or"));
+            left.add(button("fix", "checkengine.find.fix.mod.button"));
+            fix = () -> {
                 done.run();
                 List<String> locked = StripMine.switchOff(mods(), plan);
                 // NeoForge 26.1 holds the jars open until the game exits: rename those on the way out.
@@ -241,38 +266,37 @@ final class StripMineScreens {
                 }
                 open = false;
                 Minecraft.getInstance().stop();
-            }, true));
+            };
         } else if (s.gaveUp()) {
-            sections.add(new Section("COULDN'T FINISH", AMBER, "!", DashScreen.lines(
-                    "Test rounds kept failing in a different way: switching mods off broke other mods, so it "
-                            + "couldn't narrow anything down.",
-                    "Every mod is switched back on. Use Help > Copy for help and send that to the modpack's author.")));
+            body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.find.gaveup.1"), Kit.TEXT));
+            body.add(new Card.Gap(3));
+            body.add(new Card.Para(tr("checkengine.find.gaveup.2"), Kit.MUTED));
         } else {
-            sections.add(new Section("ONE OF THESE", AMBER, "!", List.of(
-                    Line.text("These mods need each other, so Misfire can't split them: "
-                            + String.join(", ", s.suspects())),
-                    Line.dim("Every mod is switched back on."))));
+            body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.find.stuck", String.join(", ", s.suspects())), Kit.TEXT));
+            body.add(new Card.Gap(3));
+            body.add(new Card.Para(tr("checkengine.find.result.mods_back"), Kit.MUTED));
         }
-        buttons.add(new Btn("Continue", () -> {
-            done.run();
-            go(title);
-        }, found == null));
-        buttons.add(new Btn("Open mods folder", () -> Util.getPlatform().openFile(mods().toFile()), false));
-        return show(new DashScreen(found != null ? GREEN : AMBER, found != null ? "MISFIRE FOUND IT"
-                : s.gaveUp() ? "MISFIRE COULDN'T FINISH" : "MISFIRE NARROWED IT DOWN", "CE-10",
-                "MISFIRE RESULT", sections, buttons, () -> {
-                    done.run();
-                    go(title);
-                }));
+        body.add(new Card.Gap(5));
+        body.add(new Card.Row("mods", tr("checkengine.find.open_mods"), null));
+        String headline = found != null ? tr(s.configs() ? "checkengine.find.result.config.title" : "checkengine.find.result.mod.title")
+                : tr(s.gaveUp() ? "checkengine.find.result.gaveup.title" : "checkengine.find.result.stuck.title");
+        // The code of this result (CE-10) sits where Crash Help has its own
+        Card.Header header = new Card.Header(found != null ? Kit.Icon.GREEN_LAMP : Kit.Icon.AMBER_LAMP, headline,
+                tr("checkengine.find.result.sub"), found != null ? Kit.GREEN : Kit.AMBER, "CE-10", null).withoutHelp();
+        CardScreen screen = new CardScreen(headline, (tab, dropped) -> new Card.Spec(header, List.of(new Card.Tab(null, body)), 0,
+                new Card.Bar(left, found != null, List.of(button("close", "checkengine.screen.continue")), null)), leave);
+        screen.on("close", leave).on("mods", () -> Util.getPlatform().openFile(mods().toFile()));
+        if (fix != null) screen.on("fix", fix);
+        return show(screen);
     }
 
-    /** "Stop Misfire?": one wrong click shouldn't throw away a search that's rounds in. */
+    /** "Stop the search?": one wrong click shouldn't throw away a search that's rounds in. */
     private static void askStop(Screen round, Screen title) {
-        go(show(new DashScreen(RED, "STOP MISFIRE?", null, null, List.of(
-                new Section("ARE YOU SURE?", RED, "!", DashScreen.lines(
-                        "Every mod goes back on and this search is lost: you'd start again from round 1."))),
-                List.of(new Btn("Cancel", () -> go(show(round)), false),
-                        new Btn("Stop Misfire", () -> stop(title), true)), () -> go(show(round))).from(round)));
+        Runnable cancel = () -> go(show(round));
+        go(show(CardScreen.page(Kit.Icon.RED_LAMP, tr("checkengine.find.stop.name"), tr("checkengine.find.stop.sub"), Kit.RED,
+                List.of(new Card.Para(tr("checkengine.find.stop.sure"), Kit.TEXT)),
+                List.of(button("stop", "checkengine.find.stop")), false, List.of(button("close", "checkengine.screen.cancel")), cancel)
+                .on("close", cancel).on("stop", () -> stop(title))));
     }
 
     /**
@@ -306,15 +330,16 @@ final class StripMineScreens {
             StripMine.stop(mods(), BootCheck.outputFolder());
             StripMine.clear(BootCheck.outputFolder());
         } catch (IOException e) {
-            CheckEngine.LOGGER.warn("Check Engine: couldn't stop Misfire", e);
+            CheckEngine.LOGGER.warn("Check Engine: couldn't stop Find the Bad Mod", e);
         }
-        go(show(new DashScreen(GREEN, "MISFIRE STOPPED", null, null, List.of(
-                new Section("ALL BACK ON", GREEN, "✓", DashScreen.lines(
-                        "Every mod is switched back on. Restart the game to load them all."))),
-                List.of(new Btn("Quit", () -> {
+        go(show(CardScreen.page(Kit.Icon.GREEN_LAMP, tr("checkengine.find.stopped.name"), tr("checkengine.find.stopped.sub"), Kit.GREEN,
+                List.of(new Card.Para(tr("checkengine.find.stopped.text"), Kit.TEXT)),
+                List.of(button("quit", "checkengine.screen.quit")), true, List.of(button("close", "checkengine.screen.continue")),
+                () -> go(title))
+                .on("quit", () -> {
                     open = false;
                     Minecraft.getInstance().stop();
-                }, true), new Btn("Continue", () -> go(title), false)), () -> go(title))));
+                }).on("close", () -> go(title))));
     }
 
     private static Screen show(Screen s) {
@@ -329,5 +354,10 @@ final class StripMineScreens {
         } catch (IOException e) {
             return 0;
         }
+    }
+
+    private static String tr(String key, Object... args) {
+        for (int i = 0; i < args.length; i++) if (!(args[i] instanceof String) && !(args[i] instanceof Number)) args[i] = String.valueOf(args[i]);
+        return Component.translatable(key, args).getString();
     }
 }

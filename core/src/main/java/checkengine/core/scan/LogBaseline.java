@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.crash.GameLog;
 import java.io.IOException;
 import java.io.Reader;
@@ -55,7 +56,7 @@ public final class LogBaseline {
         merge(old.assets(), now.assets()).forEach((k, v) -> p.setProperty("assets." + k, Integer.toString(v)));
         Files.createDirectories(folder);
         try (Writer out = Files.newBufferedWriter(folder.resolve(FILE), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: log noise while the modpack worked (normal for this modpack)");
+            PropertiesFile.store(p, out, "Check Engine: log noise while the modpack worked (normal for this modpack)");
         }
     }
 

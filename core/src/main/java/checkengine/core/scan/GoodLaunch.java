@@ -33,7 +33,15 @@ public final class GoodLaunch {
     /** Written as the game closes: configs changed before then were changed while the pack worked. */
     public static final String SESSION_END = "session-end.txt";
 
-    public enum Result { NOTHING, WORKED, CRASHED, UNFINISHED }
+    /**
+     * Written when a Check Engine action changes the modpack on disk (mods or configs): Go back, Put it back, Switch
+     * them back on, Fix it, Find the Bad Mod, Rescue world. Holds the time. A title screen saved before that time is
+     * not the modpack on disk any more, so it never becomes "last worked" (2026-12-01).
+     */
+    public static final String CHANGED = "changed-on-disk.txt";
+
+    /** CHANGED_ON_DISK: a Check Engine action changed the modpack after the title screen saved it. */
+    public enum Result { NOTHING, WORKED, CRASHED, UNFINISHED, CHANGED_ON_DISK }
 
     private GoodLaunch() {}
 
@@ -69,8 +77,8 @@ public final class GoodLaunch {
         clear(pending);
         ConfigCheckpoint.save(gameDir, checkEngineFolder, pending);
         String note = KeptJars.keep(gameDir.resolve("mods"), checkEngineFolder, pending);
-        snapshot.save(pending);
-        // Dated when the title screen showed, not when saving ended: a crash while the jars were read still counts
+        snapshot.save(pending, PackSnapshot.FILE, title); // the time inside the file is what counts
+        // Dated when the title screen showed too, not when saving ended: a crash while the jars were read still counts
         Files.setLastModifiedTime(pending.resolve(PackSnapshot.FILE), java.nio.file.attribute.FileTime.fromMillis(title));
         return note;
     }
@@ -82,9 +90,18 @@ public final class GoodLaunch {
     public static Result settle(Path gameDir, Path checkEngineFolder) {
         Path pending = pending(checkEngineFolder);
         Path snapshot = pending.resolve(PackSnapshot.FILE);
-        if (!Files.isRegularFile(snapshot)) return Result.NOTHING;
+        long changed = changedAt(checkEngineFolder);
+        if (!Files.isRegularFile(snapshot)) {
+            forgetChange(checkEngineFolder);
+            return Result.NOTHING;
+        }
         try {
-            long saved = Files.getLastModifiedTime(snapshot).toMillis();
+            long saved = PackSnapshot.startedAt(snapshot);
+            forgetChange(checkEngineFolder);
+            if (changed >= saved) { // Check Engine changed the modpack after this title screen: not what worked
+                clear(pending);
+                return Result.CHANGED_ON_DISK;
+            }
             boolean crashed = CrashDoctor.crashFiles(gameDir).stream().anyMatch(f -> modified(f) >= saved);
             if (crashed) {
                 Files.move(snapshot, checkEngineFolder.resolve(CRASHED), StandardCopyOption.REPLACE_EXISTING);
@@ -122,7 +139,46 @@ public final class GoodLaunch {
      * no longer the one on disk, so it must not become the last good one at the next start).
      */
     public static void discardPending(Path checkEngineFolder) throws IOException {
-        clear(pending(checkEngineFolder));
+        changedOnDisk(checkEngineFolder);
+    }
+
+    /**
+     * Every Check Engine action that changes the modpack on disk calls this first. The title screen's save may still
+     * be running in the background, so the time is written too: the next start drops any save from before it.
+     */
+    public static void changedOnDisk(Path checkEngineFolder) {
+        try {
+            Files.createDirectories(checkEngineFolder);
+            Files.writeString(checkEngineFolder.resolve(CHANGED), Long.toString(System.currentTimeMillis()));
+            clear(pending(checkEngineFolder));
+        } catch (IOException | RuntimeException ignored) {
+            // the time file is what counts; a pending folder left here is dropped by the next start
+        }
+    }
+
+    /**
+     * Whether a Check Engine action (Go back, Put it back, Rescue world...) changed the modpack on disk at or after
+     * {@code sinceMillis}, the start of this game: then what this start found about the mods is no longer true.
+     */
+    public static boolean changedSince(Path checkEngineFolder, long sinceMillis) {
+        long at = changedAt(checkEngineFolder);
+        return at >= 0 && at >= sinceMillis;
+    }
+
+    private static long changedAt(Path checkEngineFolder) {
+        try {
+            return Long.parseLong(Files.readString(checkEngineFolder.resolve(CHANGED)).strip());
+        } catch (IOException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    private static void forgetChange(Path checkEngineFolder) {
+        try {
+            Files.deleteIfExists(checkEngineFolder.resolve(CHANGED));
+        } catch (IOException ignored) {
+            // read again next start, harmless
+        }
     }
 
     /** Empties the pending folder: only Check Engine's own files (copies and links), never the player's. */

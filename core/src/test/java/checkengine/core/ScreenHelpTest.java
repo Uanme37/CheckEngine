@@ -17,7 +17,7 @@ class ScreenHelpTest {
         assertEquals("Mechanic", ScreenHelp.place("CRASHED BEFORE INSTALL"));
         assertEquals("Go back", ScreenHelp.place("GO BACK TO WHEN IT WORKED?"));
         assertEquals("Go back", ScreenHelp.place("COULDN'T GO BACK"));
-        assertEquals("Misfire", ScreenHelp.place("MISFIRE: FIND THE FAULTY MOD"));
+        assertEquals("Misfire", ScreenHelp.place("MISFIRE: FIND THE BAD MOD"));
         assertEquals("Put it back", ScreenHelp.place("PUT IT BACK?"));
         assertEquals("Ignition", ScreenHelp.place("Demo Pack won't start"));
         assertEquals("What's new", ScreenHelp.place("Demo Pack was updated"));

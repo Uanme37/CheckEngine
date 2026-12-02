@@ -252,7 +252,7 @@ final class CrashRules {
         if (main.code().equals("crash")) {
             return special(linkage(plainCrash(e, lines, exceptionLine), lines, exceptionLine), lines, exceptionLine);
         }
-        if (main.title().startsWith("Mod didn't load: ")) return installedTooEarly(e, lines, exceptionLine);
+        if (main.is(CrashTranslator.DIDNT_LOAD)) return installedTooEarly(e, lines, exceptionLine);
         return e;
     }
 
@@ -348,7 +348,7 @@ final class CrashRules {
                             + "stuck: a mod in a loop, or a huge job (a big machine, explosion or chunk generation)."
                             + (who == null ? "" : " " + who + "'s code was running when it was stopped."),
                     (who == null ? "Remove the mods added or updated since it last worked, one at a time. "
-                            : lead(who, c) + ": update it, or remove it if it keeps happening. ")
+                            : "Update " + who + ", or remove it if it keeps happening. ")
                             + "While you look, max-tick-time=-1 in server.properties stops the watchdog from closing "
                             + "the server (set it back afterwards)."), c, e.suspects());
         }
@@ -368,8 +368,7 @@ final class CrashRules {
             String path = m.group(1);
             String name = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
             return replace(e, new Finding(f.severity(), "missing-file", who + " couldn't find a file: " + name,
-                    f.detail() + "\nThe missing file: " + path, (c == Confidence.SURE ? "" : lead(who, c)
-                    + ". ") + "If the file belongs to " + who + ", reinstall or update it. If it's a file you removed or "
+                    f.detail() + "\nThe missing file: " + path, "If the file belongs to " + who + ", reinstall or update it. If it's a file you removed or "
                     + "renamed (a config, a resource pack), put it back.", f.files()), c, e.suspects());
         }
         return e;
@@ -425,8 +424,8 @@ final class CrashRules {
         Finding out = new Finding(f.severity(), Finding.CLIENT_ONLY_ON_SERVER, "Client-only mod on the server, likely: "
                 + who, who + " tried to use screen or rendering code while running on a dedicated server, which "
                 + "doesn't have it. Usually that means " + who + " is only meant for players' games; sometimes it's a "
-                + "bug in a mod that should work on servers.", "Probably " + who + " belongs on players' games only: "
-                + "remove it from the server (players keep it). If its page says it's needed on servers, update it.",
+                + "bug in a mod that should work on servers.", "Remove " + who + " from the server (players keep "
+                + "it). If its page says it's needed on servers, update it instead.",
                 f.files());
         return replace(e, out, Confidence.LIKELY, List.of(s));
     }
@@ -437,7 +436,7 @@ final class CrashRules {
      */
     static Explanation installedTooEarly(Explanation e, String[] lines, int exceptionLine) {
         Finding f = e.findings().get(0);
-        String mod = f.title().substring("Mod didn't load: ".length()).strip();
+        String mod = f.subject().strip();
         boolean installed = CrashTranslator.modListCount(String.join("\n", lines), mod) > 0
                 || stackMods(lines, exceptionLine, true).contains(mod);
         if (!installed) return e;
@@ -452,16 +451,19 @@ final class CrashRules {
         if (callers.isEmpty()) {
             return replace(e, new Finding(f.severity(), f.code(), title, detail + " The crash doesn't show which mod "
                     + "asked.", "Remove the mods added or updated since the modpack last worked, one at a time. "
-                    + CrashTranslator.STRIP_MINE_HINT, f.files()), Confidence.NOT_SURE, List.of());
+                    + CrashTranslator.findHint(), f.files()).kind(NOT_READY).about(mod), Confidence.NOT_SURE, List.of());
         }
         String caller = callers.get(0);
         return replace(e, new Finding(f.severity(), f.code(), title + " (likely " + caller + ")", detail,
-                "Probably " + caller + ": update it, or remove it if that doesn't help.", f.files()),
+                "Update " + caller + ", or remove it if that doesn't help.", f.files())
+                .kind(NOT_READY).about(mod),
                 Confidence.LIKELY, List.of(new Suspect(caller, null, "it shows up in the crash next to " + mod)));
     }
 
     /** The title ending of {@link #installedTooEarly}: the game log may still know which mod failed first. */
     static final String INSTALLED_NOT_READY = " is installed, but wasn't ready when a mod asked for it";
+    /** The kind of that answer; its subject is the library. */
+    public static final String NOT_READY = "not-ready";
 
     /** NoSuchMethodError, NoSuchFieldError, NoClassDefFoundError...: code built against another version. */
     private static final Pattern LINKAGE = Pattern.compile("(NoSuchMethodError|NoSuchFieldError|NoClassDefFoundError"
@@ -548,7 +550,7 @@ final class CrashRules {
             return replace(e, new Finding(f.severity(), f.code(), "Crash, maybe in " + lib, f.detail()
                     .replaceAll("\nThe crash happened inside [^\n]*", ""), "The crash happened inside " + lib
                     + ", a library other mods build on, so the cause is often another mod that uses it. Update " + lib
-                    + " first. " + CrashTranslator.STRIP_MINE_HINT, f.files()), Confidence.MAYBE,
+                    + " first. " + CrashTranslator.findHint(), f.files()), Confidence.MAYBE,
                     List.of(new Suspect(lib, null, "a library other mods use; its code is on top of the crash")));
         }
         Confidence c;
@@ -618,8 +620,7 @@ final class CrashRules {
         boolean walked = caller != null;
         if (walked) coder = caller;
         String thing = what != null && what.contains(":") ? nice(what) : null;
-        String rescue = " To get the world back: Rescue world in Mechanic backs it up and removes just that one, or "
-                + "remove it yourself with a world editor (MCA Selector, NBTExplorer).";
+        String rescue = " " + checkengine.core.text.Lang.get("crash.world.rescue_how");
 
         if (coder == null && owner == null) {
             String title = thing != null ? thing + " keeps crashing the world" : f.title();
@@ -631,8 +632,8 @@ final class CrashRules {
         if (coder == null || coder.equals(owner)) {
             String mod = coder != null ? coder : owner;
             Confidence c = coder != null && !mixed && !walked ? Confidence.SURE : Confidence.LIKELY;
-            return replace(e, new Finding(f.severity(), f.code(), f.title(), f.detail(), fixFor(mod, c) + rescue,
-                    f.files()), c, List.of(new Suspect(mod, null, coder != null
+            return replace(e, f.reworded(f.title(), f.detail(), fixFor(mod, c) + rescue),
+                    c, List.of(new Suspect(mod, null, coder != null
                     ? "it adds the thing that crashed, and its code is where it crashed"
                     : "it adds the thing that crashed; no mod's code shows up in the crash")));
         }
@@ -660,19 +661,10 @@ final class CrashRules {
             return "If there's a newer version of " + mod + ", update it. If you already have the newest one, remove "
                     + mod + " or send this crash report to its author.";
         }
-        // "... Misfire can find it: press Misfire ..." -> "if it still crashes, Misfire can find the real one: press ..."
-        String hint = CrashTranslator.STRIP_MINE_HINT;
-        int at = hint.indexOf("can find it: ");
-        String how = at < 0 ? hint : "Misfire can find the real one: " + hint.substring(at + "can find it: ".length());
-        return c == Confidence.MAYBE
-                ? "Might be " + mod + ", or another mod: this is a guess. Try updating " + mod + " first. If it still "
-                        + "crashes, " + how
-                : "Probably " + mod + ", but not certain. Try updating " + mod + " first. If it still crashes, " + how;
-    }
-
-    /** How a fix names the mod it suspects: "Probably X" for Likely, the softer "Might be X" for Maybe. */
-    static String lead(String mod, Confidence c) {
-        return (c == Confidence.MAYBE ? "Might be " : "Probably ") + mod;
+        // "... can find it: press ..." -> "if it still crashes, ... can find the real one: press ..."
+        String how = checkengine.core.text.Lang.get("crash.find.real_one", checkengine.core.text.Lang.get("crash.find.rounds"));
+        // No word for how sure here: every place that shows a fix shows Sure / Likely / Maybe beside it.
+        return "Try updating " + mod + " first. If it still crashes, " + how;
     }
 
     private static String kind(Explanation e) {
@@ -689,7 +681,7 @@ final class CrashRules {
 
     static Explanation replace(Explanation e, Finding main, Confidence c, List<Suspect> suspects) {
         List<Finding> findings = new ArrayList<>(e.findings());
-        findings.set(0, main);
+        findings.set(0, main.naming(suspects == null ? new String[0] : suspects.stream().map(Suspect::id).toArray(String[]::new))); // the mods the answer is about
         return new Explanation(e.description(), e.exception(), findings, c, suspects);
     }
 

@@ -1,5 +1,6 @@
 package checkengine.core.intercept;
 
+import checkengine.core.crash.CrashHelp;
 import checkengine.core.intercept.LaunchIntercept.Choice;
 import checkengine.core.intercept.LaunchIntercept.Level;
 import checkengine.core.intercept.LaunchIntercept.Message;
@@ -7,261 +8,276 @@ import checkengine.core.intercept.Page.Action;
 import checkengine.core.intercept.Page.Icon;
 import checkengine.core.intercept.Page.Line;
 import checkengine.core.intercept.Page.Section;
-import checkengine.core.intercept.Page.Style;
 import checkengine.core.intercept.Page.Tone;
 import checkengine.core.scan.PackInfo;
-import checkengine.core.crash.CrashHelp;
-import checkengine.core.ui.EngineIcon;
-import checkengine.core.ui.ScreenHelp;
+import checkengine.core.text.Lang;
 import checkengine.core.ui.UiText;
-import java.awt.BasicStroke;
-import java.awt.BorderLayout;
-import java.awt.Color;
+import checkengine.core.ui.kit.Canvas;
+import checkengine.core.ui.kit.Card;
+import checkengine.core.ui.kit.Kit;
 import java.awt.Cursor;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.FontMetrics;
-import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
-import java.awt.Polygon;
-import java.awt.RenderingHints;
-import java.awt.font.TextAttribute;
-import java.awt.geom.Arc2D;
-import java.awt.geom.Ellipse2D;
-import java.awt.geom.Line2D;
-import java.awt.geom.Path2D;
-import java.awt.geom.RoundRectangle2D;
-import java.awt.image.BufferedImage;
+import java.awt.Rectangle;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.ImageIcon;
-import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
-import javax.swing.JLayeredPane;
-import javax.swing.JScrollBar;
-import javax.swing.JScrollPane;
-import javax.swing.ScrollPaneConstants;
-import javax.swing.Timer;
+import javax.swing.KeyStroke;
 import javax.swing.UIManager;
 import javax.swing.WindowConstants;
-import javax.swing.border.CompoundBorder;
-import javax.swing.border.EmptyBorder;
-import javax.swing.border.MatteBorder;
-import javax.swing.plaf.basic.BasicScrollBarUI;
 
 /**
- * The Check Engine window, in the same zones as the in-game screens: the engine light and headline, the fault code and
- * date small and grey, a dark list area, then Help, a divider, the choices and Quit, in a free pixel font (Pixel
- * Operator, CC0). Plain
- * Swing, so it can open before Minecraft (and its window) exists. Every page is drawn in the same frame ({@link Page}):
- * features only decide the text and buttons.
+ * The Check Engine window before the game loads, drawn by the parts kit: the same card, lamps, rows and button bar
+ * as the game's screens. Plain Swing, so it can open before Minecraft (and its window) exists. Every page is a
+ * {@link Page}; {@link PageCard} lays it out, and one {@link CardPanel} draws it and takes the mouse and keys.
+ *
+ * <p>Size: the card is laid out on the game's default window (427 x 240) and every kit pixel is a whole number of
+ * screen pixels, picked for the screen, so the letters stay crisp at every size. The letters are the game's own, read
+ * from the Minecraft files on the player's PC; when those can't be found, ordinary system letters of the same height.
+ * No font is packed into Check Engine.
  */
 final class Popup {
-    private static final Color TEXT = new Color(0xF0F0F0);
-    private static final Color DIM = new Color(0xA8A8A8);
-    private static final Color RED = new Color(0xFF5555);
-    private static final Color AMBER = new Color(0xFFAA00);
-    private static final Color GREEN = new Color(0x55FF55);
-    private static final Color BLUE = new Color(0x55AAFF);
-    private static final Color WINDOW = new Color(0x1C1C1C);
-    private static final Color LIST = new Color(0x101010);
-    private static final Color RULE = new Color(0x5A5A5A);
-    private static final Color SHADOW = new Color(0x2A2A2A);
-    /** Lines a panel shows before it scrolls (the window keeps its size). */
-    private static final int VISIBLE_LINES = 8;
+    /** The screen the card is laid out on, in kit pixels: the game's default window at GUI scale 2. */
+    static final int W = 427, H = 240;
     private static final String ISSUES = "https://github.com/Uanme37/CheckEngine/issues";
-    /** The first two characters of a line that starts with the check mark, drawn in pixels (the font has none). */
-    private static final String TICK = "✓ ";
-    private static final String[] TICK_SHAPE = {".....#", "....#.", "#..#..", ".#.#..", "..#..."};
-    private static final int WIDTH = 640;
-    /** The tallest page at normal size, with the title bar. */
-    private static final int TALLEST = 500;
-    /** The pixel font's own size: sharp only at this size. */
-    private static final int TEXT_SIZE = 16;
-    private static final int READING_SIZE = 12;
-    private static Font PLAIN_FONT = load("/checkengine_pixel.ttf", Font.PLAIN);
-    private static Font BOLD_FONT = load("/checkengine_pixel_bold.ttf", Font.BOLD);
-    /** The window's zoom: half as big again on a normal screen, as it is when that won't fit. */
-    private static double zoom = 1;
-    private static int lastLight = EngineIcon.GREEN;
-    /** The page showing now, so a help page can find its window. */
-    private static final AtomicReference<JPanel> CURRENT = new AtomicReference<>();
 
     private Popup() {}
 
-    /** Called once there's a screen: sizes everything for it. */
-    private static void sizeForScreen() {
-        if (zoom != 1) return;
-        int height = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
-                .getDefaultConfiguration().getBounds().height;
-        if (height < px(TALLEST) * 3 / 2) return;
-        zoom = 1.5;
-        // The pixel font is only sharp at whole sizes and tiring at this one: the system's own reading font instead
-        PLAIN_FONT = new Font("Segoe UI", Font.PLAIN, px(READING_SIZE));
-        BOLD_FONT = new Font("Segoe UI", Font.BOLD, px(READING_SIZE));
+    /** A sentence of the window, from the text file. */
+    static String t(String key, Object... args) {
+        return Lang.get("window." + key, args);
     }
 
-    /** Text: smooth with the reading font; the pixel font stays crisp and gets its shadow. */
-    private static void drawText(Graphics2D g2, String text, int x, int y, Color color) {
-        if (zoom == 1) {
-            g2.setColor(SHADOW);
-            g2.drawString(text, x + 2, y + 2);
-        } else {
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+    /**
+     * Hover tips, found by a button's words: its text key, then its tip's. Continue, Done and Cancel have none: they
+     * say what they do.
+     */
+    private static final String[][] TIPS = {
+            {"load_anyway", "tip.load_anyway"}, {"quit", "tip.quit"}, {"dont_ask_again", "tip.dont_ask_again"},
+            {"go_back_to_when", "tip.go_back"}, {"go_back", "tip.go_back"}, {"find_mod", "tip.find"},
+            {"copy_for_help", "tip.copy"}};
+
+    /** The tip for a button or row with these words, or null. */
+    static String tipFor(String label) {
+        if (label == null) return null;
+        for (String[] tip : TIPS) if (t(tip[0]).equals(label)) return t(tip[1]);
+        return null;
+    }
+
+    /**
+     * Screen pixels per kit pixel on a screen this size: the biggest whole step whose 427 x 240 still leaves room
+     * around it (at most 80% of the height, 90% of the width). 1280 x 720: 2, 1920 x 1080: 3, 2560 x 1440: 4.
+     */
+    static int scaleFor(int screenWidth, int screenHeight) {
+        int s = 1;
+        while (H * (s + 1) * 10 <= screenHeight * 8 && W * (s + 1) * 10 <= screenWidth * 9) s++;
+        return s;
+    }
+
+    /** Set to "system" to make the window use system letters even when the game's are there (to look at the fallback). */
+    static final String LETTERS_PROPERTY = "checkengine.window.letters";
+
+    /** The letters a window uses, and one line saying which and why (for the log). */
+    record Chosen(Letters letters, String note) {}
+
+    /** Which letters the last window used and why; null when no window was built. */
+    static volatile String lettersNote;
+
+    /**
+     * The letters for this scale: the game's own, read from the first Minecraft file on this PC that has them; else
+     * ordinary system letters of the same height.
+     */
+    static Chosen chooseLetters(Path gameDir, int scale) {
+        Letters.Plain plain = Letters.plain(scale);
+        if ("system".equalsIgnoreCase(System.getProperty(LETTERS_PROPERTY))) {
+            return new Chosen(plain, "system letters (" + plain.fontName() + "), asked for with -D" + LETTERS_PROPERTY + "=system");
         }
-        g2.setColor(color);
-        g2.drawString(text, x, y);
+        java.util.List<Path> tried;
+        try {
+            tried = GameLetters.candidates(gameDir);
+        } catch (RuntimeException e) {
+            tried = java.util.List.of();
+        }
+        for (Path jar : tried) {
+            GameLetters game = GameLetters.load(jar, plain);
+            if (game != null) {
+                return new Chosen(game, "the game's own letters (" + game.count() + " characters read from " + jar.getFileName() + ")");
+            }
+        }
+        return new Chosen(plain, "system letters (" + plain.fontName() + "): the game's letters were not found ("
+                + (tried.isEmpty() ? "no Minecraft file found to read them from" : tried.size() + " Minecraft files looked at, none had them") + ")");
     }
 
-    /** A size at this zoom; thin lines stay one pixel. */
-    private static int px(int n) {
-        return (int) (n * zoom);
+    /** The letters for this scale; remembers which were picked for the log line. */
+    static Letters letters(Path gameDir, int scale) {
+        Chosen c = chooseLetters(gameDir, scale);
+        lettersNote = c.note();
+        return c.letters();
     }
 
-    private static EmptyBorder pad(int top, int left, int bottom, int right) {
-        return new EmptyBorder(px(top), px(left), px(bottom), px(right));
+    /** Screen pixels per window pixel that Windows display scaling adds (1.25 at 125%); 1 when it is switched off. */
+    static double displayScale() {
+        return GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration()
+                .getDefaultTransform().getScaleX();
     }
 
-    private static MatteBorder rule(int top, int left, int bottom, int right) {
-        return new MatteBorder(top, left, bottom, right, RULE);
+    /** The whole step for this screen, counted in real screen pixels (not the ones display scaling makes up). */
+    private static int screenScale() {
+        Rectangle b = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration().getBounds();
+        double ds = displayScale();
+        return scaleFor((int) Math.round(b.width * ds), (int) Math.round(b.height * ds));
+    }
+
+    private static JDialog dialog(byte[] logoPng) throws Exception {
+        System.setProperty("java.awt.headless", "false");
+        // Windows display scaling (125%, 150%) would stretch every kit pixel to 3.75 screen pixels and make the letters
+        // uneven: the window counts real screen pixels itself. Works when Java's window system isn't started yet, which
+        // is the normal case this early; else paintComponent undoes the stretch.
+        System.setProperty("sun.java2d.uiScale", "1");
+        if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("no screen");
+        UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+        JDialog d = new JDialog((java.awt.Frame) null, "Check Engine", true);
+        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        d.setAlwaysOnTop(true);
+        d.setResizable(false);
+        Image logo = logoPng == null ? null : ImageIO.read(new ByteArrayInputStream(logoPng));
+        if (logo != null) d.setIconImage(logo);
+        return d;
     }
 
     static Choice show(Message m, byte[] logoPng) throws Exception {
-        return show(m, logoPng, new PackInfo(null, null));
+        return show(m, logoPng, new PackInfo(null, null), null);
     }
 
-    static Choice show(Message m, byte[] logoPng, PackInfo pack) throws Exception {
-        System.setProperty("java.awt.headless", "false");
-        if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("no screen");
-        sizeForScreen();
-        UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+    static Choice show(Message m, byte[] logoPng, PackInfo pack, Path gameDir) throws Exception {
+        Opened o = open(m, logoPng, pack, gameDir);
+        o.dialog().setLocationRelativeTo(null);
+        o.dialog().setVisible(true); // blocks until closed
+        return o.choice().get();
+    }
+
+    /**
+     * A window that is built but not shown yet, with the answer it will give. The answer starts as "load" and only a
+     * button changes it: closing the window with its X, or Esc on a main page, loads the game as it is, the same as
+     * Load anyway. Neither ever quits; only the Quit button does.
+     */
+    record Opened(JDialog dialog, AtomicReference<Choice> choice, Frame frame) {}
+
+    static Opened open(Message m, byte[] logoPng, PackInfo pack, Path gameDir) throws Exception {
+        Lang.use(Lang.languageFromOptions(gameDir));
+        JDialog d = dialog(logoPng);
+        int scale = screenScale();
+        Frame frame = new Frame(d, letters(gameDir, scale), scale, pack, gameDir);
         AtomicReference<Choice> choice = new AtomicReference<>(Choice.CONTINUE);
-
-        JDialog d = new JDialog((java.awt.Frame) null, "Check Engine", true);
-        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        d.setAlwaysOnTop(true);
-        Image logo = logoPng == null ? null : ImageIO.read(new ByteArrayInputStream(logoPng));
-        if (logo != null) d.setIconImage(logo);
-        Frame frame = new Frame(d, logo, image("/checkengine_uan.png"), new ArrayList<>(), pack);
-
-        AtomicReference<JPanel> main = new AtomicReference<>();
-        Runnable back = () -> frame.swap(main.get());
-        main.set(frame.render(mainPage(m, pack, choice, d,
-                () -> frame.swap(frame.render(stripMinePage(m, false, choice, frame, back))),
-                () -> frame.swap(frame.render(goBackPage(m, choice, frame, back))))));
-
-        d.setContentPane(main.get());
-        d.pack();
-        d.setResizable(false);
-        d.setLocationRelativeTo(null);
-        d.setVisible(true); // blocks until closed
-        return choice.get();
+        AtomicReference<Page> main = new AtomicReference<>();
+        Runnable back = () -> frame.show(main.get(), () -> d.dispose());
+        main.set(mainPage(m, pack, choice, d,
+                () -> frame.show(stripMinePage(m, false, choice, frame, back), back),
+                () -> frame.show(goBackPage(m, choice, frame, back), back)));
+        frame.show(main.get(), () -> d.dispose());
+        return new Opened(d, choice, frame);
     }
 
-    /** A launcher setting that will hurt the pack (memory, Java): a blue window with the fix and "Don't ask again". */
+    /** A launcher setting that will hurt the modpack (memory, Java): the fix, Load anyway and "Don't ask again". */
     static Choice showSetting(SetupCheck.Warning w, byte[] logoPng, Path checkEngineFolder) throws Exception {
-        System.setProperty("java.awt.headless", "false");
-        if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("no screen");
-        sizeForScreen();
-        UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
-        AtomicReference<Choice> choice = new AtomicReference<>(Choice.CONTINUE);
-        JDialog d = new JDialog((java.awt.Frame) null, "Check Engine", true);
-        d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        d.setAlwaysOnTop(true);
-        Image logo = logoPng == null ? null : ImageIO.read(new ByteArrayInputStream(logoPng));
-        if (logo != null) d.setIconImage(logo);
-        Frame frame = new Frame(d, logo, image("/checkengine_uan.png"), new ArrayList<>(),
-                PackInfo.load(checkEngineFolder.getParent()));
+        Opened o = openSetting(w, logoPng, checkEngineFolder);
+        o.dialog().setLocationRelativeTo(null);
+        o.dialog().setVisible(true);
+        return o.choice().get();
+    }
 
-        Action quit = new Action("Quit", Tone.GREY, () -> {
+    static Opened openSetting(SetupCheck.Warning w, byte[] logoPng, Path checkEngineFolder) throws Exception {
+        Path gameDir = checkEngineFolder.getParent();
+        Lang.use(Lang.languageFromOptions(gameDir));
+        JDialog d = dialog(logoPng);
+        int scale = screenScale();
+        Frame frame = new Frame(d, letters(gameDir, scale), scale, PackInfo.load(gameDir), gameDir);
+        AtomicReference<Choice> choice = new AtomicReference<>(Choice.CONTINUE);
+        frame.show(settingPage(w, choice, d, () -> SetupCheck.ignore(checkEngineFolder, w.key())), () -> d.dispose());
+        return new Opened(d, choice, frame);
+    }
+
+    /** The settings page: amber "!" lamp, the problem and the fix; Don't ask again, Load anyway (or Continue), Quit. */
+    static Page settingPage(SetupCheck.Warning w, AtomicReference<Choice> choice, JDialog d, Runnable ignore) {
+        Action quit = Action.closes(t("quit"), () -> {
             choice.set(Choice.QUIT);
             d.dispose();
         });
-        Action go = new Action(w.quitFirst() ? "Load anyway" : "Continue", Tone.GREY, d::dispose);
-        Action never = new Action("Don't ask again", Tone.GREY, () -> {
-            SetupCheck.ignore(checkEngineFolder, w.key());
+        Action go = Action.closes(w.quitFirst() ? t("load_anyway") : t("continue"), () -> d.dispose());
+        Action never = Action.does(t("dont_ask_again"), Tone.GREY, () -> {
+            ignore.run();
             d.dispose();
         });
+        List<Line> fix = new ArrayList<>(List.of(Line.text(w.fix())));
+        if (w.fixNote() != null) for (String n : w.fixNote().split("\n")) fix.add(Line.dim(n));
         List<Section> sections = List.of(
-                new Section(w.panel(), Tone.BLUE, Icon.INFO, List.of(Line.strong(w.problem()), Line.dim(w.detail()))),
-                new Section("FIX", Tone.GREEN, Icon.CHECK, w.fixNote() == null ? List.of(Line.text(w.fix()))
-                        : java.util.stream.Stream.concat(java.util.stream.Stream.of(Line.text(w.fix())),
-                                java.util.Arrays.stream(w.fixNote().split("\n")).map(Line::dim)).toList()));
-        Page page = new Page(Tone.BLUE, w.headline(), null, w.code(), w.codeLabel(), sections,
-                w.quitFirst() ? List.of(quit, go, never) : List.of(go, quit, never), null, null);
-        d.setContentPane(frame.render(page));
-        d.pack();
-        d.setResizable(false);
-        d.setLocationRelativeTo(null);
-        d.setVisible(true);
-        return choice.get();
+                new Section(null, Tone.AMBER, Icon.ALERT, List.of(Line.strong(w.problem()), Line.dim(w.detail()))),
+                new Section(t("fix"), Tone.GREEN, Icon.CHECK, fix));
+        return new Page(Tone.AMBER, w.headline(), null, w.code(), w.codeLabel(), sections, List.of(never, go, quit), null, null);
     }
 
     /** The first page: what's wrong, what changed, the fix. */
-    static Page mainPage(Message m, PackInfo pack, AtomicReference<Choice> choice, JDialog d, Runnable openStripMine,
+    static Page mainPage(Message m, PackInfo pack, AtomicReference<Choice> choice, JDialog d, Runnable openFind,
                          Runnable openGoBack) {
-        // Green only when Misfire named one culprit: narrowed down or gave up still needs the player
-        boolean named = m.problems().size() == 1 && m.problems().get(0).endsWith(" causes the crash");
-        Tone tone = m.level() == Level.WILL_FAIL ? Tone.RED : m.level() == Level.FOUND && named ? Tone.GREEN : Tone.AMBER;
+        // Green only when the search named one culprit: narrowed down or gave up still needs the player
+        boolean named = m.level() == Level.FOUND;
+        Tone tone = m.level() == Level.WILL_FAIL ? Tone.RED : named ? Tone.GREEN : Tone.AMBER;
         List<Section> sections = new ArrayList<>();
         List<Line> problem = new ArrayList<>();
+        // a repeat crash says it as Crash Help does: "Likely: Demo Machines", the answer's sentence under it
+        if (m.answer() != null) problem.add(Line.answer(m.answer().confidence(), m.answer().word(), m.answer().name()));
         for (int i = 0; i < m.problems().size(); i++) {
-            problem.add(Line.strong(m.problems().get(i)));
+            problem.add(m.answer() != null ? Line.text(m.problems().get(i)) : Line.strong(m.problems().get(i)));
             if (i == 0) m.details().forEach(dl -> problem.add(Line.dim(dl)));
         }
-        sections.add(new Section(m.level() == Level.WILL_FAIL ? "WHAT'S WRONG"
-                : m.level() == Level.FOUND ? (!named ? "WHAT IT FOUND" : m.stripMineConfigs() ? "THE BAD CONFIG" : "THE FAULTY MOD") : "LAST CRASH", tone,
-                m.level() == Level.FOUND ? Icon.CHECK : Icon.ALERT, problem));
+        sections.add(new Section(m.level() == Level.WILL_FAIL ? t("whats_wrong")
+                : LaunchIntercept.searchDone(m.level()) ? (!named ? t("what_it_found") : m.stripMineConfigs() ? t("the_bad_config") : t("the_bad_mod"))
+                : t("last_crash"), tone, LaunchIntercept.searchDone(m.level()) ? Icon.CHECK : Icon.ALERT, problem));
         if (!m.changed().isEmpty()) {
-            sections.add(new Section(m.changedSince() == null ? "CHANGED SINCE IT LAST WORKED"
-                    : "Changed since it last worked (" + m.changedSince() + ")", Tone.AMBER, Icon.CHANGED,
-                    m.changed().stream().map(Line::text).toList()));
+            sections.add(new Section(m.changedSince() == null ? t("changed") : t("changed_since", m.changedSince()), Tone.AMBER,
+                    Icon.CHANGED, m.changed().stream().map(Line::text).toList()));
         }
         if (!m.fixes().isEmpty()) {
-            sections.add(new Section("FIX", Tone.GREEN, Icon.CHECK, m.fixes().stream()
+            sections.add(new Section(t("fix"), Tone.GREEN, Icon.CHECK, m.fixes().stream()
                     .map(f -> Line.text(m.fixes().size() > 1 ? "• " + f : f)).toList()));
         }
         List<Action> actions = new ArrayList<>();
-        if (m.quitFix() != null) actions.add(new Action("Quit and fix it", Tone.GREEN, () -> {
+        if (m.quitFix() != null) actions.add(Action.does(t("quit_and_fix"), Tone.GREEN, () -> {
             m.quitFix().run();
             choice.set(Choice.QUIT);
             d.dispose();
         }));
-        if (m.goBackRun() != null) actions.add(new Action("Go back to when it worked", Tone.AMBER, openGoBack));
-        if (m.stripMine() != null) actions.add(new Action("Misfire", Tone.AMBER, openStripMine));
-        actions.add(new Action("Load anyway", Tone.GREY, d::dispose));
-        if (m.report() != null) actions.add(new Action("Full error", Tone.GREY, () -> openReport(m)));
-        actions.add(new Action("Quit", Tone.RED, () -> {
+        if (m.goBackRun() != null) actions.add(Action.opens(t("go_back_to_when"), Tone.AMBER, openGoBack));
+        if (m.stripMine() != null) actions.add(Action.opens(m.stripMineConfigs() ? t("find_config") : t("find_mod"), Tone.AMBER, openFind));
+        if (m.report() != null) actions.add(Action.opens(t("full_error"), Tone.GREY, () -> openReport(m)));
+        actions.add(Action.closes(t("load_anyway"), () -> d.dispose()));
+        actions.add(Action.closes(t("quit"), () -> {
             choice.set(Choice.QUIT);
             d.dispose();
         }));
-        String[] fault = faultCode(m).split("·");
-        return new Page(tone, headline(m, pack), null, fault[0].strip(), null, sections, actions, null, null);
+        // the line under the title says what the code means ("Repeat crash"), so every page has a title and a subtitle
+        return new Page(tone, headline(m, pack), null, faultCode(m), t("label." + faultCode(m)), sections, actions, null, null);
     }
 
-    /** "TEST MODPACK WON'T START" when the pack's name is known (and short enough), else the plain headline. */
+    /** "DEMO REALMS WON'T START" when the modpack's own name is known (and short enough), else the plain headline. */
     static String headline(Message m, PackInfo pack) {
         String name = pack.headlineName();
         if (name == null) return m.headline();
         return switch (m.level()) {
-            case WILL_FAIL -> name + " won't start";
-            case MAY_FAIL -> name + " will probably crash again";
+            case WILL_FAIL -> t("headline.wont_start", name);
+            case MAY_FAIL -> t("headline.crash_again", name);
             default -> m.headline();
         };
     }
@@ -270,451 +286,178 @@ final class Popup {
         try {
             java.awt.Desktop.getDesktop().browse(java.net.URI.create(link));
         } catch (Exception ignored) {
-            // no browser: the link is in the pack's config file
+            // no browser: the link is in the modpack's config file
         }
     }
 
-    /** Misfire over config files: no mod changed since the pack last worked, but several configs did. */
-    private static Page stripMineConfigsPage(Message m, AtomicReference<Choice> choice, Frame frame, Runnable back) {
+    /** Find the Bad Config: no mod changed since the modpack last worked, but several configs did. */
+    static Page findConfigPage(Message m, AtomicReference<Choice> choice, Frame frame, Runnable back) {
         int n = m.stripMineMods();
         List<Section> sections = List.of(
-                new Section("HOW IT WORKS", Tone.AMBER, Icon.INFO, List.of(
-                        Line.text("No mod changed since the modpack last worked, but " + n + " config files did."),
-                        Line.text("Check Engine puts half of them back as they were then, and you launch."),
-                        Line.text("Keep pressing Play until it says which file it is."))),
-                new Section("SAFE", Tone.GREEN, Icon.CHECK, List.of(
-                        Line.text("Your own versions wait in checkengine/config-strip and all come back at the end."),
-                        Line.text("You can stop any time from the title screen."))),
-                new Section("WHAT HAPPENS NOW", Tone.GREY, Icon.NEXT, List.of(
-                        Line.text("The game closes. Press Play again to start round 1."))));
+                new Section(t("find.how"), Tone.AMBER, Icon.INFO, List.of(
+                        Line.text(t("find.config.how.1", n)), Line.text(t("find.config.how.2")))),
+                new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(
+                        Line.text(t("find.config.safe.1")), Line.dim(t("find.config.safe.2")))),
+                new Section(t("now"), Tone.GREY, Icon.NEXT, List.of(Line.text(t("find.config.now", m.stripMineRounds())))));
         List<Action> actions = List.of(
-                new Action("Start Misfire", Tone.AMBER, () -> {
+                Action.does(t("find.start"), Tone.AMBER, () -> {
                     choice.set(Choice.STRIP_MINE);
                     frame.dialog().dispose();
                 }),
-                new Action("Cancel", Tone.GREY, back));
-        return new Page(Tone.AMBER, "MISFIRE: FIND THE BAD CONFIG", "About " + m.stripMineRounds() + " launches",
-                null, null, sections, actions, null, n + " CONFIGS");
+                Action.closes(t("cancel"), back));
+        return new Page(Tone.AMBER, t("find_config"), t("find.config.sub"), null, null, sections, actions, null, t("note.configs", n));
     }
 
-    /** "Go back to when it worked?": everything that changes, in player words, that it's safe, then GO BACK or CANCEL. */
-    private static Page goBackPage(Message m, AtomicReference<Choice> choice, Frame frame, Runnable back) {
+    /** "Go back to when it worked?": everything that changes, in player words, that it's safe, then Go back or Cancel. */
+    static Page goBackPage(Message m, AtomicReference<Choice> choice, Frame frame, Runnable back) {
         List<String> lines = m.goBack().subList(1, m.goBack().size());
         List<Line> list = new ArrayList<>();
+        list.add(Line.dim(m.goBack().get(0) + "."));
         lines.stream().limit(10).forEach(l -> list.add(l.contains("can't put it back") || l.startsWith("Can't keep")
                 ? Line.dim("• " + l) : Line.text("• " + l)));
-        if (lines.size() > 10) list.add(Line.dim("...and " + (lines.size() - 10) + " more"));
+        if (lines.size() > 10) list.add(Line.dim(t("goback.more", lines.size() - 10)));
         List<Section> sections = new ArrayList<>();
         if (m.isStripMineLocked()) {
-            sections.add(new Section("FIRST: UNLOCK THE MODPACK", Tone.RED, Icon.ALERT, List.of(
-                    Line.text("CurseForge has this modpack locked, so it would put switched-off mods straight back."),
-                    Line.text("In the CurseForge app: three dots next to Play > Profile options >"),
-                    Line.text("turn on \"Allow content management\". Then come back here."))));
+            sections.add(new Section(t("goback.unlock"), Tone.RED, Icon.ALERT, List.of(
+                    Line.text(t("unlock.why")), Line.text(t("unlock.how")), Line.dim(t("unlock.then_back")))));
         }
         LaunchIntercept.GoBackOffer offer = m.goBackRun();
-        list.add(0, Line.dim(m.goBack().get(0) + "."));
-        sections.add(new Section("WHAT CHANGES", Tone.AMBER, Icon.CHANGED, list));
+        sections.add(new Section(t("goback.what_changes"), Tone.AMBER, Icon.CHANGED, list));
         if (offer.choice()) {
-            sections.add(new Section("YOUR CONFIG EDITS?", Tone.BLUE, Icon.INFO, List.of(
-                    Line.text("Mods only: your configs stay as they are now (your own modpack work is kept)."),
-                    Line.text("Mods and configs: configs go back to when it worked too."))));
+            sections.add(new Section(t("goback.configs"), Tone.BLUE, Icon.INFO, List.of(
+                    Line.text(t("goback.mods_only.note")), Line.text(t("goback.both.note")))));
         }
-        sections.add(new Section("SAFE", Tone.GREEN, Icon.CHECK, List.of(
-                Line.text("Nothing is deleted: mods are renamed to .disabled, your configs move to checkengine."),
-                Line.dim("Changed your mind? Check Pack.bat (goback putback) puts it all back."))));
-        sections.add(new Section("WHAT HAPPENS NOW", Tone.GREY, Icon.NEXT, List.of(
-                Line.text("The game closes. Press Play again: the modpack is back to when it worked."),
-                Line.dim("The CurseForge app may still list the newer versions: that's only its own list."))));
+        sections.add(new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(
+                Line.text(t("goback.safe.1")), Line.dim(t("goback.safe.2")))));
+        sections.add(new Section(t("now"), Tone.GREY, Icon.NEXT, List.of(
+                Line.text(t("goback.now.1")), Line.dim(t("goback.now.2")))));
         List<Action> actions = new ArrayList<>();
         if (offer.choice()) {
-            Action all = goBackAction("Mods and configs", Tone.GREY, true, m,
-                    choice, frame);
-            Action mods = goBackAction("Mods only", Tone.GREY, false, m, choice,
-                    frame);
+            Action all = goBackAction(t("goback.both"), true, m, choice, frame);
+            Action mods = goBackAction(t("goback.mods_only"), false, m, choice, frame);
             actions.add(offer.configsFirst() ? all : mods);
             actions.add(offer.configsFirst() ? mods : all);
         } else {
-            actions.add(goBackAction("Go back", Tone.GREY, true, m, choice, frame));
+            actions.add(goBackAction(t("go_back"), true, m, choice, frame));
         }
-        actions.add(new Action("Cancel", Tone.GREY, back)); // not "Back": beside "Go back" it reads like the same button
-        return new Page(Tone.AMBER, "GO BACK TO WHEN IT WORKED?", offer.lastWorked(), null, null, sections, actions,
-                null, null);
+        actions.add(Action.closes(t("cancel"), back)); // not "Back": beside "Go back" it reads like the same button
+        return new Page(Tone.AMBER, t("goback.title"), offer.lastWorked(), null, null, sections, actions, null, null);
     }
 
-    /** One Go back button: does it, then the game closes; if it fails, says so instead of closing. */
-    private static Action goBackAction(String label, Tone tone, boolean configs, Message m,
-                                       AtomicReference<Choice> choice, Frame frame) {
-        return new Action(label, tone, () -> {
+    /** One Go back button: does it, then the game closes; if it fails, says so instead of closing. The first is copper. */
+    static Action goBackAction(String label, boolean configs, Message m, AtomicReference<Choice> choice, Frame frame) {
+        return Action.does(label, Tone.AMBER, () -> {
             try {
                 m.goBackRun().run().accept(configs);
                 choice.set(Choice.QUIT);
                 frame.dialog().dispose();
             } catch (RuntimeException e) {
-                frame.swap(frame.render(goBackFailedPage(e, choice, frame)));
+                // the full error to our file (the game folder is the working folder this early); the page says it plainly
+                checkengine.core.ui.Problem.record(java.nio.file.Path.of("checkengine").toAbsolutePath(), "go back (window)", e);
+                Runnable quit = () -> {
+                    choice.set(Choice.QUIT);
+                    frame.dialog().dispose();
+                };
+                // Esc never quits: here it closes the window like its X does, and the game loads as it is
+                frame.show(goBackFailedPage(e, quit), () -> frame.dialog().dispose());
             }
         });
     }
 
-    private static Page goBackFailedPage(RuntimeException e, AtomicReference<Choice> choice, Frame frame) {
-        Throwable cause = e.getCause() != null ? e.getCause() : e;
+    static Page goBackFailedPage(RuntimeException e, Runnable quit) {
+        // player words only: the system's message can hold a folder path, the error name means nothing to players
+        String why = checkengine.core.ui.Problem.say(e);
         List<Section> sections = List.of(
-                new Section("WHAT HAPPENED", Tone.RED, Icon.ALERT, List.of(
-                        Line.text("Go back stopped halfway: " + cause.getClass().getSimpleName()
-                                + (cause.getMessage() != null ? ": " + cause.getMessage() : "")),
-                        Line.dim("Often another program has a mod file open. Close it and try again."))),
-                new Section("SAFE", Tone.GREEN, Icon.CHECK, List.of(
-                        Line.text("Nothing is deleted. Check Pack.bat (goback putback) undoes what was done."))));
-        return new Page(Tone.RED, "COULDN'T GO BACK", null, null, null, sections, List.of(
-                new Action("Quit", Tone.RED, () -> {
-                    choice.set(Choice.QUIT);
-                    frame.dialog().dispose();
-                })), null, null);
+                new Section(null, Tone.RED, Icon.ALERT, List.of(Line.text(t("goback.failed", why)), Line.dim(t("goback.failed.hint")))),
+                new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(Line.text(t("goback.failed.safe")))));
+        return new Page(Tone.RED, t("goback.failed.title"), t("goback.failed.sub"), null, null, sections,
+                List.of(Action.closes(t("quit"), quit)), null, null);
     }
 
-    /** What Misfire is, before it starts, with Start and Back. */
-    private static Page stripMinePage(Message m, boolean stillLocked, AtomicReference<Choice> choice, Frame frame,
-                                      Runnable back) {
-        if (m.stripMineConfigs()) return stripMineConfigsPage(m, choice, frame, back);
+    /** What Find the Bad Mod is, before it starts, with Quit and start, and Cancel. */
+    static Page stripMinePage(Message m, boolean stillLocked, AtomicReference<Choice> choice, Frame frame, Runnable back) {
+        if (m.stripMineConfigs()) return findConfigPage(m, choice, frame, back);
         List<Section> sections = new ArrayList<>();
-        // CurseForge-installed packs are locked: the app would download the switched-off mods again.
+        // CurseForge-installed modpacks are locked: the app would download the switched-off mods again.
         if (m.isStripMineLocked()) {
-            List<Line> unlock = new ArrayList<>(List.of(
-                    Line.text("CurseForge has this modpack locked, so it would put switched-off mods straight back."),
-                    Line.text("In the CurseForge app: three dots next to Play > Profile options >"),
-                    Line.text("turn on \"Allow content management\". Then press Start.")));
-            if (stillLocked) unlock.add(Line.strong("Still locked: turn on \"Allow content management\" first."));
-            sections.add(new Section("FIRST: LET MISFIRE CHANGE THIS MODPACK", Tone.RED, Icon.ALERT, unlock));
+            List<Line> unlock = new ArrayList<>(List.of(Line.text(t("unlock.why")), Line.text(t("unlock.how")),
+                    Line.dim(t("unlock.then_start"))));
+            if (stillLocked) unlock.add(Line.strong(t("unlock.still")));
+            sections.add(new Section(t("find.unlock"), Tone.RED, Icon.ALERT, unlock));
         }
-        sections.add(new Section("HOW IT WORKS", Tone.AMBER, Icon.INFO, List.of(
-                Line.text("Check Engine switches off half of your mods, and you launch."),
-                Line.text("It crashes: the faulty mod is still on. No crash: it's in the half that was off."),
-                Line.text("Mods you changed lately are tested first. Keep pressing Play until it says which mod."))));
-        sections.add(new Section("SAFE", Tone.GREEN, Icon.CHECK, List.of(
-                Line.text("Nothing is deleted: mods are renamed to .disabled and switched back on at the end."),
-                Line.text("You can stop any time from the title screen, and every mod goes back."))));
-        sections.add(new Section("WHAT HAPPENS NOW", Tone.GREY, Icon.NEXT, List.of(
-                Line.text("The game closes. Press Play again to start round 1."))));
+        sections.add(new Section(t("find.how"), Tone.AMBER, Icon.INFO, List.of(
+                Line.text(t("find.how.1")), Line.text(t("find.how.2")), Line.text(t("find.how.3")))));
+        sections.add(new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(
+                Line.text(t("find.safe.1")), Line.dim(t("find.safe.2")))));
+        sections.add(new Section(t("now"), Tone.GREY, Icon.NEXT, List.of(m.stripMineMods() > 1
+                ? Line.text(t("find.now.rounds", m.stripMineRounds(), m.stripMineMods())) : Line.text(t("find.now.text")))));
         List<Action> actions = List.of(
-                new Action("Start Misfire", Tone.AMBER, () -> {
+                Action.does(t("find.start"), Tone.AMBER, () -> {
                     if (m.isStripMineLocked()) { // checked again: the app saves the switch right away
-                        frame.swap(frame.render(stripMinePage(m, true, choice, frame, back)));
+                        frame.show(stripMinePage(m, true, choice, frame, back), back);
                         return;
                     }
                     choice.set(Choice.STRIP_MINE);
                     frame.dialog().dispose();
                 }),
-                new Action("Cancel", Tone.GREY, back));
-        return new Page(Tone.AMBER, "MISFIRE: FIND THE FAULTY MOD", m.stripMineMods() > 1
-                ? "About " + m.stripMineRounds() + " launches, fewer if you changed mods lately" : null, null, null,
-                sections, actions, null, m.stripMineMods() > 1 ? m.stripMineMods() + " MODS" : null);
+                Action.closes(t("cancel"), back));
+        return new Page(Tone.AMBER, t("find_mod"), t("find.sub"), null, null, sections, actions, null,
+                m.stripMineMods() > 1 ? t("note.mods", m.stripMineMods()) : null);
     }
 
-    /** The window and what every page in it shares. */
-    private record Frame(JDialog dialog, Image logo, Image uan, List<Object> lamps, PackInfo pack) {
-        /** Shows another page in the same window, sized to fit it and kept centred where it was. */
-        void swap(JPanel page) {
-            JDialog d = dialog;
-            java.awt.Point centre = new java.awt.Point(d.getX() + d.getWidth() / 2, d.getY() + d.getHeight() / 2);
-            d.setContentPane(page);
-            d.pack();
-            d.setLocation(centre.x - d.getWidth() / 2, centre.y - d.getHeight() / 2);
-            d.repaint();
+    /** The "?" page: what this window is, in plain words, and where to get help. */
+    static Page helpPage(Page of, PackInfo pack, Frame frame, Runnable back) {
+        List<Line> lines = new ArrayList<>();
+        lines.add(Line.text(t("help.what")));
+        String meaning = of.code() == null || !Lang.has("window.code." + of.code()) ? null : t("code." + of.code());
+        if (meaning != null) lines.add(Line.dim(meaning));
+        lines.add(Line.dim(t("help.safe")));
+        List<Action> actions = new ArrayList<>();
+        actions.add(Action.opens(t("copy_for_help"), Tone.GREY, () -> frame.show(copiedPage(of, back), back)));
+        if (pack.supportLink() != null) {
+            String link = pack.supportLink();
+            actions.add(Action.opens(UiText.helpLinkLabel(pack.headlineName(), link), Tone.GREY, () -> browse(link)));
         }
-
-        /** Help's menu, over the Help button. */
-        void openHelp(Page p, JPanel current, JComponent button) {
-            JLayeredPane layers = dialog.getLayeredPane();
-            JPanel menu = column();
-            menu.setOpaque(true);
-            menu.setBackground(WINDOW);
-            menu.setBorder(rule(1, 1, 1, 1));
-            // A click anywhere else closes it
-            JComponent outside = new JPanel();
-            outside.setOpaque(false);
-            outside.setBounds(0, 0, layers.getWidth(), layers.getHeight());
-            Runnable close = () -> {
-                layers.remove(menu);
-                layers.remove(outside);
-                layers.repaint();
-            };
-            outside.addMouseListener(new java.awt.event.MouseAdapter() {
-                @Override
-                public void mousePressed(java.awt.event.MouseEvent e) {
-                    close.run();
-                }
-            });
-            List<Action> rows = new ArrayList<>();
-            boolean helpPage = "WHAT IS THIS SCREEN?".equals(p.headline()) || "COPIED FOR HELP".equals(p.headline());
-            if (!helpPage) rows.add(new Action("What is this screen?", Tone.GREY, () -> swap(render(explain(p, current)))));
-            if (!helpPage) rows.add(new Action("Copy for help", Tone.GREY, () -> swap(render(copied(p, current)))));
-            if (pack.supportLink() != null) {
-                rows.add(new Action(UiText.helpLinkLabel(pack.headlineName(), pack.supportLink()), Tone.GREY,
-                        () -> browse(pack.supportLink())));
-            }
-            rows.add(new Action("Report to Check Engine", Tone.GREY, () -> browse(ISSUES)));
-            for (Action a : rows) {
-                McButton row = new McButton(new Action(a.label(), a.tone(), () -> {
-                    close.run();
-                    a.run().run();
-                }), false);
-                row.setAlignmentX(0f);
-                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
-                menu.add(row);
-            }
-            Dimension size = menu.getPreferredSize();
-            java.awt.Point at = javax.swing.SwingUtilities.convertPoint(button, 0, 0, layers);
-            menu.setBounds(at.x, at.y - size.height, size.width, size.height);
-            layers.add(outside, JLayeredPane.POPUP_LAYER);
-            layers.add(menu, Integer.valueOf(JLayeredPane.POPUP_LAYER + 1));
-            layers.revalidate();
-            layers.repaint();
-        }
-
-        /** Draws a page: header line, dark list, then Help, a divider, the choices and what closes the window. */
-        JPanel render(Page p) {
-            Color tone = color(p.tone());
-            JPanel root = new JPanel(new BorderLayout());
-            root.setBackground(WINDOW);
-
-            // Header: the light (red, amber or green), "Check Engine: ...", code and date small and grey at the right
-            // Help's pages change nothing about the pack: the light stays as it was
-            boolean helpPage = "WHAT IS THIS SCREEN?".equals(p.headline()) || "COPIED FOR HELP".equals(p.headline());
-            int light = helpPage ? lastLight
-                    : p.tone() == Tone.RED ? EngineIcon.RED : p.tone() == Tone.AMBER ? EngineIcon.AMBER : EngineIcon.GREEN;
-            lastLight = light;
-            JPanel header = new JPanel(new BorderLayout(px(12), 0));
-            header.setOpaque(false);
-            header.setBorder(new CompoundBorder(rule(0, 0, 1, 0), pad(9, 12, 9, 12)));
-            JPanel title = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-            title.setOpaque(false);
-            title.add(new EngineLight(light));
-            title.add(label("Check Engine: ", PLAIN_FONT, TEXT));
-            title.add(label(UiText.afterName(p.headline()), PLAIN_FONT, tone));
-            header.add(title, BorderLayout.WEST);
-            String lastWorked = p.subline() != null && p.subline().startsWith("Last worked") ? p.subline() : null;
-            String meta = p.code() != null ? p.code() + " · " + UiText.now() : lastWorked;
-            if (meta != null) header.add(label(meta, PLAIN_FONT, DIM), BorderLayout.EAST);
-            root.add(header, BorderLayout.NORTH);
-
-            JPanel body = column();
-            body.setOpaque(true);
-            body.setBackground(LIST);
-            body.setBorder(pad(10, 16, 10, 16));
-            if (p.subline() != null && lastWorked == null) {
-                body.add(label(p.subline(), PLAIN_FONT, DIM));
-                body.add(Box.createVerticalStrut(px(8)));
-            }
-            for (int i = 0; i < p.sections().size(); i++) {
-                if (i > 0) body.add(Box.createVerticalStrut(px(10)));
-                body.add(section(p.sections().get(i)));
-            }
-            root.add(body, BorderLayout.CENTER);
-
-            JPanel bottom = column();
-            bottom.setBorder(rule(1, 0, 0, 0));
-            if (p.help() != null) {
-                JLabel help = label(p.help(), PLAIN_FONT, DIM);
-                help.setBorder(pad(8, 16, 0, 16));
-                bottom.add(help);
-            }
-            // Help, a divider, the main button first and outlined, the other choices; what closes the window far right
-            JPanel buttons = new JPanel();
-            buttons.setOpaque(false);
-            buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
-            buttons.setBorder(pad(8, 10, 8, 10));
-            buttons.setAlignmentX(0f);
-            McButton[] help = new McButton[1];
-            help[0] = new McButton(new Action("Help", Tone.GREY, () -> openHelp(p, root, help[0])), false);
-            buttons.add(help[0]);
-            buttons.add(Box.createHorizontalStrut(px(8)));
-            buttons.add(new Divider());
-            buttons.add(Box.createHorizontalStrut(px(8)));
-            boolean first = true;
-            for (Action a : p.actions()) {
-                if (UiText.closes(a.label())) continue;
-                if (!first) buttons.add(Box.createHorizontalStrut(px(6)));
-                // Load anyway is a choice like any other, never the one to press
-                buttons.add(new McButton(a, first && !"Load anyway".equals(a.label())));
-                first = false;
-            }
-            buttons.add(Box.createHorizontalGlue());
-            for (Action a : p.actions()) {
-                if (!UiText.closes(a.label())) continue;
-                buttons.add(Box.createHorizontalStrut(px(6)));
-                buttons.add(new McButton(a, false));
-            }
-            bottom.add(buttons);
-            root.add(bottom, BorderLayout.SOUTH);
-            root.setPreferredSize(new Dimension(Math.max(px(WIDTH), root.getPreferredSize().width), root.getPreferredSize().height));
-            root.addHierarchyListener(e -> {
-                if (root.isShowing()) CURRENT.set(root);
-            });
-            return root;
-        }
+        actions.add(Action.opens(t("report"), Tone.GREY, () -> browse(ISSUES)));
+        actions.add(Action.closes(t("done"), back));
+        return new Page(Tone.BLUE, t("help.title"), t("help.sub"), null, null, List.of(new Section(null, Tone.BLUE, Icon.INFO, lines)),
+                actions, null, null);
     }
 
-    // ---- pieces of the frame ----
-
-    /** The engine light from the same texture as the game, its halo included, at twice the size. */
-    private static final class EngineLight extends JComponent {
-        private final int cell;
-
-        EngineLight(int cell) {
-            this.cell = cell;
-            setPreferredSize(new Dimension((EngineIcon.WIDTH + 2 * EngineIcon.MARGIN) * px(2),
-                    (EngineIcon.HEIGHT + 2 * EngineIcon.MARGIN) * px(2)));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Image all = image("/checkengine_engine.png");
-            if (all == null) return;
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-            int top = cell * EngineIcon.CELL_H;
-            g2.drawImage(all, 0, 0, getWidth(), getHeight(), 0, top, EngineIcon.CELL_W, top + EngineIcon.CELL_H, null);
-            g2.dispose();
-        }
-    }
-
-    /** The thin line between Help and the choices. */
-    private static final class Divider extends JComponent {
-        Divider() {
-            setPreferredSize(new Dimension(1, px(24)));
-            setMaximumSize(new Dimension(1, Integer.MAX_VALUE));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            g.setColor(RULE);
-            g.fillRect(0, 0, 1, getHeight());
-        }
-    }
-
-    /** One block of the list: "! What's wrong" in its colour, then the lines. */
-    private static JComponent section(Section s) {
-        Color tone = color(s.tone());
-        JPanel p = column();
-        String mark = switch (s.icon()) {
-            case ALERT -> "! ";
-            case CHANGED -> "± ";
-            case CHECK -> TICK;
-            case INFO -> "i ";
-            case NEXT -> "» ";
-        };
-        p.add(label(mark + UiText.sentence(s.title()), PLAIN_FONT, tone));
-        JPanel lines = column();
-        for (Line l : s.lines()) {
-            Font f = l.style() == Style.STRONG ? BOLD_FONT : PLAIN_FONT;
-            // long sentences wrap instead of stretching the window
-            for (String part : wrap(l.text(), f, px(MAX_LINE))) lines.add(label(part, f, l.style() == Style.DIM ? DIM : TEXT));
-        }
-        p.add(lines.getComponentCount() > VISIBLE_LINES ? scroll(lines) : lines);
-        return p;
-    }
-
-    /** A Minecraft-style button. The main one has a white outline. */
-    private static final class McButton extends JButton {
-        private final boolean main;
-
-        McButton(Action a, boolean main) {
-            super(a.label());
-            this.main = main;
-            setFont(PLAIN_FONT);
-            setContentAreaFilled(false);
-            setBorderPainted(false);
-            setFocusPainted(false);
-            setOpaque(false);
-            setBorder(pad(6, 12, 6, 12));
-            setMaximumSize(getPreferredSize());
-            addActionListener(e -> a.run().run());
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            int w = getWidth(), h = getHeight();
-            boolean hover = getModel().isRollover();
-            g2.setColor(main ? Color.WHITE : Color.BLACK);
-            g2.fillRect(0, 0, w, h);
-            int p = px(1);
-            g2.setPaint(new GradientPaint(0, p, hover ? new Color(0x8C8C9E) : new Color(0x7A7A7A), 0, h - p,
-                    hover ? new Color(0x72728A) : new Color(0x646464)));
-            g2.fillRect(p, p, w - 2 * p, h - 2 * p);
-            g2.setColor(hover ? new Color(0xB8B8D0) : new Color(0xA8A8A8));
-            g2.fillRect(p, p, w - 2 * p, p);
-            g2.fillRect(p, p, p, h - 2 * p);
-            g2.setColor(new Color(0x4A4A4A));
-            g2.fillRect(p, h - 3 * p, w - 2 * p, 2 * p);
-            g2.fillRect(w - 2 * p, p, p, h - 2 * p);
-            g2.setFont(getFont());
-            FontMetrics fm = g2.getFontMetrics();
-            int x = (w - fm.stringWidth(getText())) / 2, y = (h - 2 * p - fm.getHeight()) / 2 + fm.getAscent();
-            drawText(g2, getText(), x, y, hover ? new Color(0xFFFFA0) : Color.WHITE);
-            g2.dispose();
-        }
-    }
-
-    // ---- helpers ----
-
-    private static Color color(Tone t) {
-        return switch (t) {
-            case RED -> RED;
-            case AMBER -> AMBER;
-            case GREEN -> GREEN;
-            case BLUE -> BLUE;
-            case GREY, STEEL -> DIM;
-        };
-    }
-
-    private static Image image(String resource) {
-        try (java.io.InputStream in = Popup.class.getResourceAsStream(resource)) {
-            return in == null ? null : ImageIO.read(in);
-        } catch (java.io.IOException e) {
-            return null;
-        }
-    }
-
-    /** Help > What is this screen?: plain words, from inside the jar. */
-    private static Page explain(Page p, JPanel back) {
-        List<Line> lines = ScreenHelp.explain(ScreenHelp.place(p.headline()), null, p.code()).stream().map(Line::text).toList();
-        return new Page(Tone.BLUE, "WHAT IS THIS SCREEN?", null, p.code(), null,
-                List.of(new Section("IN PLAIN WORDS", Tone.BLUE, Icon.INFO, lines)),
-                List.of(new Action("Cancel", Tone.GREY, () -> swapTo(back))), null, null);
-    }
-
-    /** Help > Copy for help: what this page says and the versions, on the clipboard; shows what was copied. */
-    private static Page copied(Page p, JPanel back) {
+    /** The text Copy for help puts on the clipboard for a page. */
+    static String copyText(Page p) {
         List<String> text = new ArrayList<>();
         for (Section s : p.sections()) {
-            text.add(UiText.sentence(s.title()));
+            if (s.title() != null) text.add(UiText.sentence(s.title()));
             s.lines().forEach(l -> text.add(l.text()));
         }
-        String message = CrashHelp.forScreen(UiText.afterName(p.headline()), p.code(), text, null, null, null);
-        java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
-                .setContents(new java.awt.datatransfer.StringSelection(message), null);
-        return new Page(Tone.BLUE, "COPIED FOR HELP", null, p.code(), null, List.of(
-                new Section("PASTE IT IN YOUR HELP CHANNEL", Tone.BLUE, Icon.INFO, List.of(
-                        Line.text("Press Ctrl+V in your modpack's Discord or in a GitHub issue."),
-                        Line.dim("Names, addresses and logins were removed from the copy. Nothing was sent anywhere."))),
-                new Section("WHAT WAS COPIED", Tone.GREY, Icon.INFO,
-                        java.util.Arrays.stream(message.split("\n")).map(Line::dim).toList())),
-                List.of(new Action("Cancel", Tone.GREY, () -> swapTo(back))), null, null);
+        return CrashHelp.forScreen(UiText.afterName(p.headline()), p.code(), text, null, null, null);
     }
 
-    /** Back to a page that's already drawn. */
-    private static void swapTo(JPanel page) {
-        if (javax.swing.SwingUtilities.getWindowAncestor(CURRENT.get()) instanceof JDialog d) {
-            d.setContentPane(page);
-            d.pack();
-            d.repaint();
+    /** Copy for help: what this page says and the versions go on the clipboard; shows exactly what was copied. */
+    static Page copiedPage(Page p, Runnable back) {
+        String message = copyText(p);
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(message), null);
+        } catch (RuntimeException ignored) {
+            // no clipboard: the page still shows the text
         }
+        return copiedPage(message, back);
+    }
+
+    /** The Copy for help page for text already copied. */
+    static Page copiedPage(String message, Runnable back) {
+        List<Line> what = new ArrayList<>();
+        for (String l : message.split("\n")) what.add(Line.dim(l));
+        return new Page(Tone.GREEN, t("copied.title"), t("copied.sub"), null, null, List.of(
+                new Section(null, Tone.GREEN, Icon.INFO, List.of(Line.text(t("copied.how")), Line.dim(t("copied.privacy")))),
+                new Section(t("copied.what"), Tone.GREY, Icon.INFO, what)),
+                List.of(Action.closes(t("done"), back)), null, null);
     }
 
     /** Fallback when the window can't open: the plain system box (TinyFD if it's there), Yes = quit. */
     static Choice simple(Message m) throws Exception {
-        String text = (m.toText() + "\n\nQuit now? (No = load anyway)")
-                .replace('"', '`').replace('\'', '`');
+        String text = (m.toText() + "\n\n" + t("simple.ask")).replace('"', '`').replace('\'', '`');
         Class<?> tfd = Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs");
         Object yes = tfd.getMethod("tinyfd_messageBox", CharSequence.class, CharSequence.class, CharSequence.class,
                 CharSequence.class, boolean.class).invoke(null, "Check Engine", text, "yesno", "error", true);
@@ -730,127 +473,249 @@ final class Popup {
         }
     }
 
-    /** "CE-01 · MISSING MOD": a car-style fault code for the first problem. */
+    /** The fault code of the first problem: "CE-01". What it means is on the "?" page. */
     static String faultCode(Message m) {
-        if (m.level() == Level.MAY_FAIL) return "CE-09  ·  REPEAT CRASH";
-        if (m.level() == Level.FOUND) return "CE-10  ·  MISFIRE RESULT";
-        String p = m.problems().get(0).toLowerCase();
-        if (p.contains("fabric version") || p.contains("wrong build")) return "CE-02  ·  WRONG BUILD";
-        if (p.contains("broken")) return "CE-03  ·  BROKEN FILE";
-        if (p.contains("switched off")) return "CE-04  ·  MOD SWITCHED OFF";
-        if (p.contains("too old") || p.contains("too new") || p.contains("version")) return "CE-05  ·  WRONG VERSION";
-        if (p.contains("doesn't work with")) return "CE-06  ·  INCOMPATIBLE";
-        return "CE-01  ·  MISSING MOD";
+        if (m.level() == Level.MAY_FAIL) return "CE-09";
+        if (LaunchIntercept.searchDone(m.level())) return "CE-10";
+        String p = m.problems().get(0).toLowerCase(java.util.Locale.ROOT);
+        if (p.contains("fabric version") || p.contains("wrong build")) return "CE-02";
+        if (p.contains("broken")) return "CE-03";
+        if (p.contains("switched off")) return "CE-04";
+        if (p.contains("too old") || p.contains("too new") || p.contains("version")) return "CE-05";
+        if (p.contains("doesn't work with")) return "CE-06";
+        return "CE-01";
     }
 
-    /** A scrolling list that shows about {@link #VISIBLE_LINES} lines, with a thin dashboard-style scrollbar. */
-    private static JComponent scroll(JPanel list) {
-        JScrollPane sp = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        sp.setBorder(null);
-        sp.setOpaque(false);
-        sp.getViewport().setOpaque(false);
-        sp.setAlignmentX(0f);
-        int row = list.getComponent(0).getPreferredSize().height;
-        sp.setPreferredSize(new Dimension(list.getPreferredSize().width + px(14), row * (VISIBLE_LINES + 1) + row / 2));
-        JScrollBar bar = sp.getVerticalScrollBar();
-        bar.setOpaque(false);
-        bar.setPreferredSize(new Dimension(px(8), 0));
-        bar.setUnitIncrement(row);
-        bar.setUI(new BasicScrollBarUI() {
-            @Override
-            protected void configureScrollBarColors() {
-                thumbColor = new Color(0x5E6168);
-                trackColor = LIST;
-            }
-
-            @Override
-            protected JButton createDecreaseButton(int orientation) {
-                return noButton();
-            }
-
-            @Override
-            protected JButton createIncreaseButton(int orientation) {
-                return noButton();
-            }
-
-            private JButton noButton() {
-                JButton b = new JButton();
-                b.setPreferredSize(new Dimension(0, 0));
-                return b;
-            }
-        });
-        return sp;
-    }
-
-    private static JPanel column() {
-        JPanel p = new JPanel();
-        p.setOpaque(false);
-        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
-        p.setAlignmentX(0f);
-        return p;
-    }
-
-    /** Widest a panel line gets before it wraps (pixels). */
-    private static final int MAX_LINE = 600;
-
-    /** Splits {@code text} at spaces into lines no wider than {@code max} pixels in font {@code f}. */
-    static List<String> wrap(String text, Font f, int max) {
-        java.awt.FontMetrics fm = new JLabel().getFontMetrics(f);
-        if (fm.stringWidth(text) <= max) return List.of(text);
-        List<String> out = new ArrayList<>();
-        StringBuilder line = new StringBuilder();
-        for (String word : text.split(" ")) {
-            String next = line.isEmpty() ? word : line + " " + word;
-            if (!line.isEmpty() && fm.stringWidth(next) > max) {
-                out.add(line.toString());
-                line = new StringBuilder(word);
-            } else {
-                line = new StringBuilder(next);
-            }
+    /** The window and what every page in it shares. */
+    record Frame(JDialog dialog, Letters letters, int scale, PackInfo pack, Path gameDir) {
+        /** Shows a page in the window, sized to fit it and kept centred where it was. Esc runs {@code escape}. */
+        void show(Page page, Runnable escape) {
+            boolean helpPage = page.tone() == Tone.BLUE || page.headline().equals(t("copied.title"));
+            CardPanel[] self = new CardPanel[1];
+            Runnable back = () -> show(page, escape);
+            self[0] = new CardPanel(page, !helpPage, letters, scale, displayScale(), escape,
+                    () -> show(helpPage(page, pack, this, back), back),
+                    () -> show(copiedPage(page, back), back));
+            boolean first = dialog.getContentPane() == null || !(dialog.getContentPane() instanceof CardPanel);
+            java.awt.Point centre = first ? null : new java.awt.Point(dialog.getX() + dialog.getWidth() / 2, dialog.getY() + dialog.getHeight() / 2);
+            dialog.setContentPane(self[0]);
+            dialog.pack();
+            if (centre != null) dialog.setLocation(centre.x - dialog.getWidth() / 2, centre.y - dialog.getHeight() / 2);
+            self[0].requestFocusInWindow();
+            dialog.repaint();
         }
-        if (!line.isEmpty()) out.add(line.toString());
-        return out;
     }
 
-    /** A line of text with Minecraft-style drop shadow. */
-    private static JLabel label(String text, Font f, Color c) {
-        boolean tick = text.startsWith(TICK);
-        String words = (tick ? text.substring(TICK.length()) : text).replace("→", "-");
-        JLabel l = new JLabel(tick ? "++ " + words : text) { // the same width as the mark and its space
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setFont(getFont());
-                FontMetrics fm = g2.getFontMetrics();
-                int y = getInsets().top + fm.getAscent(), x = tick ? px(16) : 0;
-                drawText(g2, words, x, y, getForeground());
-                g2.setColor(getForeground());
-                if (tick) {
-                    int top = y - px(11);
-                    for (int r = 0; r < TICK_SHAPE.length; r++) {
-                        for (int k = 0; k < TICK_SHAPE[r].length(); k++) {
-                            if (TICK_SHAPE[r].charAt(k) == '#') g2.fillRect(k * px(2), top + r * px(2), px(2), px(2));
-                        }
+    /**
+     * One page, drawn by the kit and taking the mouse and keys the way the game's screens do: a click or Enter on a
+     * part runs it, Tab and Shift+Tab move between parts, the wheel and the arrow keys scroll the body, Page Up and
+     * Page Down scroll a page, Esc closes the page (a main page: the window, so the game loads; a side page: back to
+     * the main page; never Quit), Ctrl+C is Copy for help.
+     */
+    static final class CardPanel extends JComponent {
+        private final Page page;
+        private final Card.Spec spec;
+        private final Letters letters;
+        private final int scale;
+        /** Screen pixels per window unit when it was last drawn (1 unless display scaling is still on). */
+        private double device = 1;
+        private final Runnable escape, help, copy;
+        private int scroll;
+        private Card.Laid laid;
+        private String mouse;
+        private int focus = -1;
+        /** Whether the mouse has rested on the part under it long enough for its tip. */
+        private boolean tipReady;
+        private final javax.swing.Timer tipTimer = new javax.swing.Timer(Kit.TIP_DELAY_MS, e -> {
+            tipReady = true;
+            repaint();
+        });
+
+        CardPanel(Page page, boolean withHelp, Letters letters, int scale, Runnable escape, Runnable help, Runnable copy) {
+            this(page, withHelp, letters, scale, 1, escape, help, copy);
+        }
+
+        /** @param ds screen pixels per window unit (Windows display scaling when it couldn't be switched off) */
+        CardPanel(Page page, boolean withHelp, Letters letters, int scale, double ds, Runnable escape, Runnable help, Runnable copy) {
+            this.page = page;
+            this.spec = PageCard.spec(page, withHelp);
+            this.letters = letters;
+            this.scale = scale;
+            this.escape = escape;
+            this.help = help;
+            this.copy = copy;
+            tipTimer.setRepeats(false);
+            setFocusable(true);
+            setFocusTraversalKeysEnabled(false); // Tab moves between the card's parts
+            relayout();
+            Kit.Rect card = laid.card();
+            // in window units: display scaling still on (Java's window system was already started) makes them bigger
+            setPreferredSize(new Dimension((int) Math.ceil(card.w() * scale / ds), (int) Math.ceil(card.h() * scale / ds)));
+            MouseAdapter m = new MouseAdapter() {
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    String at = at(e);
+                    if (focus >= 0 || !java.util.Objects.equals(at, mouse)) {
+                        tipReady = false;
+                        tipTimer.restart();
+                        mouse = at;
+                        focus = -1;
+                        setCursor(Cursor.getPredefinedCursor(at == null ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
+                        repaint();
                     }
                 }
-                g2.dispose();
-            }
-        };
-        l.setFont(f.canDisplayUpTo(words) == -1 ? f : new Font(Font.SANS_SERIF, f.getStyle(), px(14)));
-        l.setForeground(c);
-        l.setAlignmentX(0f);
-        l.setBorder(pad(1, 0, 3, 2));
-        return l;
-    }
 
-    /** The bundled pixel font (Pixel Operator, CC0), or the system font if it cannot be read. */
-    private static Font load(String resource, int style) {
-        try (java.io.InputStream in = Popup.class.getResourceAsStream(resource)) {
-            if (in != null) return Font.createFont(Font.TRUETYPE_FONT, in).deriveFont((float) TEXT_SIZE);
-        } catch (Exception e) {
-            // the system font below still reads fine
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    mouse = null;
+                    tipReady = false;
+                    tipTimer.stop();
+                    repaint();
+                }
+
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (e.getButton() == MouseEvent.BUTTON1) press(at(e));
+                }
+
+                @Override
+                public void mouseWheelMoved(java.awt.event.MouseWheelEvent e) {
+                    scrollBy(e.getWheelRotation() * Kit.LINE * 2);
+                }
+            };
+            addMouseListener(m);
+            addMouseMotionListener(m);
+            addMouseWheelListener(m);
+            key("TAB", () -> moveFocus(1));
+            key("shift TAB", () -> moveFocus(-1));
+            key("ENTER", () -> press(focused()));
+            key("SPACE", () -> press(focused()));
+            key("ESCAPE", escape);
+            key("UP", () -> scrollBy(-Kit.LINE));
+            key("DOWN", () -> scrollBy(Kit.LINE));
+            key("PAGE_UP", () -> scrollBy(-laid.body().box().h()));
+            key("PAGE_DOWN", () -> scrollBy(laid.body().box().h()));
+            key("HOME", () -> scrollBy(-Integer.MAX_VALUE / 2));
+            key("END", () -> scrollBy(Integer.MAX_VALUE / 2));
+            key("ctrl C", () -> {
+                if (copy != null && withHelp) copy.run();
+            });
+            key("meta C", () -> {
+                if (copy != null && withHelp) copy.run();
+            });
         }
-        return new Font(Font.SANS_SERIF, style, 14);
+
+        /** The page this panel shows. */
+        Page page() {
+            return page;
+        }
+
+        private void key(String stroke, Runnable run) {
+            String name = "ce:" + stroke;
+            getInputMap(WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(stroke), name);
+            getActionMap().put(name, new javax.swing.AbstractAction() {
+                @Override
+                public void actionPerformed(java.awt.event.ActionEvent e) {
+                    run.run();
+                }
+            });
+        }
+
+        private void relayout() {
+            Canvas m = measure();
+            laid = Card.layout(m, W, H, spec, scroll);
+            scroll = laid.body().scroll();
+        }
+
+        private Canvas measure() {
+            return Canvas.measuring(new AwtCanvas(new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB)
+                    .createGraphics(), letters, scale));
+        }
+
+        /** The id of the part at the mouse, or null. Body parts only count where the body shows them. */
+        private String at(MouseEvent e) {
+            int x = (int) Math.floor(e.getX() * device / scale) + laid.card().x();
+            int y = (int) Math.floor(e.getY() * device / scale) + laid.card().y();
+            for (Card.Hit h : laid.hits()) {
+                if (inside(h.box(), x, y) && (h.within() == null || inside(h.within(), x, y))) return h.id();
+            }
+            return null;
+        }
+
+        private static boolean inside(Kit.Rect r, int x, int y) {
+            return x >= r.x() && y >= r.y() && x < r.right() && y < r.bottom();
+        }
+
+        /** The parts Tab can reach: everything clickable that shows. */
+        private List<Card.Hit> reachable() {
+            List<Card.Hit> out = new ArrayList<>();
+            for (Card.Hit h : laid.hits()) {
+                Kit.Rect w = h.within();
+                if (w == null || h.box().bottom() > w.y() && h.box().y() < w.bottom()) out.add(h);
+            }
+            return out;
+        }
+
+        private String focused() {
+            List<Card.Hit> r = reachable();
+            return focus >= 0 && focus < r.size() ? r.get(focus).id() : null;
+        }
+
+        private void moveFocus(int by) {
+            List<Card.Hit> r = reachable();
+            if (r.isEmpty()) return;
+            focus = focus < 0 ? (by > 0 ? 0 : r.size() - 1) : Math.floorMod(focus + by, r.size());
+            // a focused row out of sight scrolls into view
+            Card.Hit h = r.get(focus);
+            Kit.Rect w = h.within();
+            if (w != null) {
+                if (h.box().y() < w.y()) scrollBy(h.box().y() - w.y());
+                else if (h.box().bottom() > w.bottom()) scrollBy(h.box().bottom() - w.bottom());
+            }
+            repaint();
+        }
+
+        private void scrollBy(int pixels) {
+            int next = Math.max(0, Math.min(laid.body().maxScroll(), scroll + pixels));
+            if (next == scroll) return;
+            String keep = focused();
+            scroll = next;
+            relayout();
+            if (keep != null) {
+                List<Card.Hit> r = reachable();
+                focus = -1;
+                for (int i = 0; i < r.size(); i++) if (r.get(i).id().equals(keep)) focus = i;
+            }
+            repaint();
+        }
+
+        private void press(String id) {
+            if (id == null) return;
+            if (id.equals("help")) {
+                help.run();
+                return;
+            }
+            int i = PageCard.index(id);
+            if (i >= 0 && i < page.actions().size()) page.actions().get(i).run().run();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            // draw in real screen pixels, so every kit pixel is exactly {@code scale} of them
+            java.awt.geom.AffineTransform t = g2.getTransform();
+            device = t.getScaleX();
+            if (device != 1) g2.setTransform(new java.awt.geom.AffineTransform(1, 0, 0, 1, t.getTranslateX(), t.getTranslateY()));
+            g2.translate(-laid.card().x() * scale, -laid.card().y() * scale);
+            AwtCanvas c = new AwtCanvas(g2, letters, scale);
+            c.fill(laid.card().x(), laid.card().y(), laid.card().right(), laid.card().bottom(), Kit.VOID);
+            String hot = focus >= 0 ? focused() : mouse;
+            Card.draw(c, laid, hot);
+            // a tip: after a short rest of the mouse, at once on a part Tab reached; inside the card (the window is no bigger)
+            Card.Hit hit = hot == null || "help".equals(hot) ? null : laid.hit(hot);
+            String tip = hit == null ? null : tipFor(hit.says());
+            if (tip != null && (focus >= 0 || tipReady)) Kit.tip(c, Card.tip(c, tip, laid, hit, laid.card()));
+            g2.dispose();
+        }
     }
 }

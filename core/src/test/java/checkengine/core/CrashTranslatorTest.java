@@ -82,7 +82,7 @@ class CrashTranslatorTest {
         String report = "Description: Rendering overlay\n\njava.lang.NullPointerException: boom\n"
                 + "\tat net.minecraft.client.Minecraft.run(Minecraft.java:1)\n";
         var f = checkengine.core.crash.CrashTranslator.translate(report).findings().get(0);
-        org.junit.jupiter.api.Assertions.assertTrue(f.fix().contains("Misfire"), f.fix());
+        org.junit.jupiter.api.Assertions.assertTrue(f.fix().contains("Find the Bad Mod"), f.fix());
     }
 
     @Test
@@ -104,6 +104,53 @@ class CrashTranslatorTest {
         assertEquals(Finding.MISSING_DEPENDENCY, f.get(0).code());
         assertEquals("Missing mod: aeronautics", f.get(0).title());
         assertEquals(List.of("create_submarine-2.2.4.jar"), f.get(0).files());
+    }
+
+    private static Finding requires(String range, String installed) {
+        List<Finding> f = translate(LOADING_HEAD + """
+                -- Mod loading issue for: demotools --
+                Details:
+                	Mod file: /C:/Users/Alex/mods/demotools-2.0.jar
+                	Failure message: Mod demotools requires demolib %s
+                		Currently, demolib is %s
+
+                	Mod version: 2.0
+                	Exception message: <No associated exception found>
+
+                -- System Details --
+                """.formatted(range, installed));
+        assertEquals(1, f.size());
+        assertEquals(Finding.WRONG_VERSION, f.get(0).code());
+        return f.get(0);
+    }
+
+    @Test
+    void installedAboveTheRangeSaysItIsTooNew() {
+        Finding f = requires("10.1.0 or above, and below 10.2.0", "10.2.6");
+        assertEquals("demolib is newer than demotools supports", f.title());
+        assertEquals("demotools needs demolib 10.1.0 or above, and below 10.2.0, but you have 10.2.6.", f.detail());
+        assertEquals("Update demotools to a version that supports demolib 10.2.6, or go back to an older demolib.",
+                f.fix());
+        assertTrue(!f.fix().startsWith("Update demolib"), f.fix());
+        // the top of the range itself is already too new ("below" leaves it out), "or below" keeps it in
+        assertEquals("demolib is newer than demotools supports", requires("below 10.2.0", "10.2.0").title());
+        assertEquals("demolib is newer than demotools supports", requires("1.4 or below", "1.5").title());
+    }
+
+    @Test
+    void installedBelowTheRangeStillSaysUpdateIt() {
+        Finding f = requires("10.1.0 or above, and below 10.2.0", "10.0.3");
+        assertEquals("Outdated mod: demolib", f.title());
+        assertEquals("Update demolib.", f.fix());
+        assertEquals("Outdated mod: demolib", requires("4.2 or above", "4.1.9").title());
+    }
+
+    @Test
+    void installedInsideTheRangeIsNotCalledTooNew() {
+        // the loader still refused it (e.g. a different build): keep the old answer, never "newer than"
+        assertEquals("Outdated mod: demolib", requires("10.1.0 or above, and below 10.2.0", "10.1.5").title());
+        assertEquals("Outdated mod: demolib", requires("1.4 or below", "1.4").title());
+        assertEquals("Outdated mod: demolib", requires("10.1.0 or above, and below 10.2.0", "10.1.9").title());
     }
 
     @Test
@@ -479,7 +526,7 @@ class CrashTranslatorTest {
                 "\tat TRANSFORMER/demomachines@1.0/com.demo.machines.CrusherScreen.open(CrusherScreen.java:12) ~[demomachines-1.0.jar%23200!/:?] {}\n"));
         assertEquals(Finding.CLIENT_ONLY_ON_SERVER, stack.code());
         assertEquals("Client-only mod on the server, likely: demomachines", stack.title());
-        assertTrue(stack.fix().startsWith("Probably demomachines belongs on players' games only"), stack.fix());
+        assertTrue(stack.fix().startsWith("Remove demomachines from the server (players keep it)."), stack.fix());
 
         Finding loading = first(loadingIssue("Demo Machines (demomachines) encountered an error during the "
                 + "common_setup event phase java.lang.RuntimeException: Attempted to load class "

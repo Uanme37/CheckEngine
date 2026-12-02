@@ -150,12 +150,30 @@ class MechanicRulesTest {
     }
 
     @Test
-    void tickingCrashInTheOwnersOwnCodeIsSure() {
+    void tickingCrashInTheOwnersOwnCodeIsLikely() {
+        // Was Sure until 0.25.2: ticking answers were right fewer than 9 times in 10 on the crash library.
         Explanation e = explain(ticking("demomachines:crusher_cart",
                 "at TRANSFORMER/demomachines@1.4.0/com.demo.machines.CrusherCart.tick(CrusherCart.java:10)",
                 "at TRANSFORMER/minecraft@1.21.1/net.minecraft.world.level.Level.guardEntityTick(Level.java:500)"));
-        assertEquals(Confidence.SURE, e.confidence());
+        assertEquals(Confidence.LIKELY, e.confidence());
         assertEquals("demomachines", e.suspects().get(0).id());
+    }
+
+    @Test
+    void measuredWeakAnswerTypesAreLikelyAtBest() {
+        for (String code : List.of("mod-crashed", "knock-on-crash", "mixin-conflict", "timing-crash", "ticking-crash",
+                "loading-issue", "client-only-on-server")) {
+            Finding f = new Finding(Finding.Severity.ERROR, code, "Demo answer", null, "Demo fix", List.of());
+            assertEquals(Confidence.LIKELY, new Explanation(null, null, List.of(f)).confidence(), code);
+            assertEquals(Confidence.LIKELY, new Explanation(null, null, List.of(f), Confidence.SURE, List.of())
+                    .confidence(), code);
+            assertEquals(Confidence.MAYBE, new Explanation(null, null, List.of(f), Confidence.MAYBE, List.of())
+                    .confidence(), code);
+        }
+        for (String code : List.of("wrong-version", "missing-dependency", "native-crash")) {
+            Finding f = new Finding(Finding.Severity.ERROR, code, "Demo answer", null, "Demo fix", List.of());
+            assertEquals(Confidence.SURE, new Explanation(null, null, List.of(f)).confidence(), code);
+        }
     }
 
     @Test
@@ -165,7 +183,7 @@ class MechanicRulesTest {
                 "at TRANSFORMER/demomachines@1.4.0/com.demo.machines.CrusherCart.tick(CrusherCart.java:10)"));
         assertEquals(Confidence.MAYBE, e.confidence());
         assertEquals(List.of("stevesgadgets", "demomachines"), e.suspects().stream().map(s -> s.id()).toList());
-        assertTrue(e.findings().get(0).fix().startsWith("Might be stevesgadgets, or another mod"));
+        assertTrue(e.findings().get(0).fix().startsWith("Try updating stevesgadgets first."));
     }
 
     @Test

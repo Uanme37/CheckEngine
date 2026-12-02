@@ -1,5 +1,6 @@
 package checkengine.core.strip;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.crash.CrashTranslator;
 import checkengine.core.model.Dependency;
 import checkengine.core.model.ModInfo;
@@ -142,8 +143,9 @@ public final class StripMine {
                               boolean applyNow)
             throws IOException {
         if (lockedByCurseForge(modsFolder.getParent())) {
-            throw new IOException("CurseForge has this modpack locked, so it would undo Misfire. " + UNLOCK_STEPS);
+            throw new IOException(checkengine.core.text.Lang.get("find.error.locked") + " " + UNLOCK_STEPS);
         }
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
         Map<String, ModJar> jars = readJars(modsFolder, List.of());
         List<String> suspects = new ArrayList<>();
         for (ModJar jar : jars.values()) {
@@ -151,7 +153,7 @@ public final class StripMine {
             suspects.add(jar.fileName());
         }
         suspects.sort(String.CASE_INSENSITIVE_ORDER);
-        if (suspects.size() < 2) throw new IOException("Misfire needs at least 2 mods to search.");
+        if (suspects.size() < 2) throw new IOException(checkengine.core.text.Lang.get("find.error.too_few_mods"));
         // The crashed launch's log: the newest rotated one while the game runs again, else latest.log.
         List<String> roots = new ArrayList<>(crashRoots(modsFolder.getParent()));
         if (!roots.isEmpty()) crash = String.join(", ", roots) + " failed to load"; // the real failure, not a knock-on
@@ -169,7 +171,7 @@ public final class StripMine {
     }
 
     /**
-     * What switching off the faulty jar takes: the jar plus every jar that can't load without it, so the next launch
+     * What switching off the bad jar takes: the jar plus every jar that can't load without it, so the next launch
      * doesn't stop over a missing mod instead.
      */
     public static List<String> switchOffPlan(Path modsFolder, String jar) throws IOException {
@@ -181,6 +183,9 @@ public final class StripMine {
      * couldn't be renamed yet because the game holds them open.
      */
     public static List<String> switchOff(Path modsFolder, List<String> jars) {
+        if (!jars.isEmpty() && modsFolder.toAbsolutePath().getParent() != null) {
+            checkengine.core.scan.GoodLaunch.changedOnDisk(modsFolder.toAbsolutePath().getParent().resolve("checkengine"));
+        }
         List<String> locked = new ArrayList<>();
         for (String f : jars) {
             try {
@@ -255,6 +260,7 @@ public final class StripMine {
     public static State stop(Path modsFolder, Path checkEngineFolder) throws IOException {
         State s = load(checkEngineFolder);
         if (s == null) return null;
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
         restore(modsFolder, checkEngineFolder, s);
         s = s.with(Status.STOPPED, s.round(), s.suspects(), List.of(), List.of(), s.roundStart(), s.notes());
         save(checkEngineFolder, s);
@@ -530,6 +536,26 @@ public final class StripMine {
                     .max(Comparator.comparingLong(StripMine::modified)).orElse(null);
         } catch (IOException e) {
             return null;
+        }
+    }
+
+    /**
+     * The search's crash line with the mods' names for the IDs it names: "cecrash failed to load" reads "CE Test Crash
+     * Mod failed to load" (2026-12-02: BAD MOD FOUND names the mod, not its ID). Unchanged when names can't be read.
+     */
+    public static String crashWithNames(String crash, Path modsFolder) {
+        if (crash == null || crash.isEmpty() || modsFolder == null || !Files.isDirectory(modsFolder)) return crash;
+        try {
+            Map<String, String> names = new HashMap<>();
+            for (ModJar jar : readJars(modsFolder, List.of()).values()) {
+                for (checkengine.core.model.ModInfo m : jar.mods()) {
+                    String n = m.displayName();
+                    if (m.modId() != null && n != null && !n.isBlank() && !n.contains("$")) names.putIfAbsent(m.modId(), n.strip());
+                }
+            }
+            return checkengine.core.scan.ModNames.of(names).text(crash, names.keySet(), false);
+        } catch (IOException | RuntimeException e) {
+            return crash;
         }
     }
 
@@ -824,7 +850,7 @@ public final class StripMine {
         Files.createDirectories(checkEngineFolder);
         Path tmp = checkEngineFolder.resolve(STATE_FILE + ".tmp");
         try (Writer out = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine Misfire: which mods are switched off right now. Don't edit; run "
+            PropertiesFile.store(p, out, "Check Engine Find the Bad Mod: which mods are switched off right now. Don't edit; run "
                     + "'Check Pack.bat' or use the in-game button to stop and put everything back.");
         }
         Files.move(tmp, checkEngineFolder.resolve(STATE_FILE), java.nio.file.StandardCopyOption.REPLACE_EXISTING);

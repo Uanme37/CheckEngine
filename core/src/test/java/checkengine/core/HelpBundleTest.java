@@ -264,6 +264,29 @@ class HelpBundleTest {
         assertTrue(files.get("mods.txt").contains("[jei 19.21.0.247]"), files.get("mods.txt"));
     }
 
+    /** A Misfire file and a last-good file written by 0.25.1 or older: the copies lose the date line, the files don't. */
+    @Test
+    void oldDateLineIsLeftOutOfTheCopiesOnly() throws IOException {
+        Path mods = Files.createDirectories(pack.resolve("mods"));
+        neoMod("jei", "19.21.0.247", null).writeTo(mods, "jei-19.21.0.247.jar");
+        Path ce = Files.createDirectories(pack.resolve("checkengine"));
+        String strip = "#Check Engine Misfire: which mods are switched off right now.\r\n"
+                + "#Fri Nov 27 12:00:00 UTC 2026\r\nround=2\r\nroots=demo_gadgets\r\n";
+        String good = "#Check Engine: the mods of the last launch that worked\n"
+                + "#Sat Nov 28 09:05:01 GMT+01:00 2026\nmc=1.21.1\nmod.jei=19.21.0.247|jei-19.21.0.247.jar|JEI\n";
+        Files.writeString(ce.resolve("strip-mine.properties"), strip);
+        Files.writeString(ce.resolve("last-good-launch.properties"), good);
+
+        Map<String, String> files = unzip(HelpBundle.create(pack, PackScanner.scan(mods, new ScanOptions(Side.CLIENT,
+                "1.21.1", "21.1.251", Set.of())), "Alex42"));
+        assertEquals("#Check Engine Misfire: which mods are switched off right now.\r\nround=2\r\nroots=demo_gadgets\r\n",
+                files.get("checkengine/strip-mine.properties"));
+        assertEquals("#Check Engine: the mods of the last launch that worked\nmc=1.21.1\n"
+                + "mod.jei=19.21.0.247|jei-19.21.0.247.jar|JEI\n", files.get("checkengine/last-good-launch.properties"));
+        assertEquals(strip, Files.readString(ce.resolve("strip-mine.properties")));
+        assertEquals(good, Files.readString(ce.resolve("last-good-launch.properties")));
+    }
+
     private static Map<String, String> unzip(Path zip) throws IOException {
         Map<String, String> out = new HashMap<>();
         try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip))) {

@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.model.ModInfo;
 import checkengine.core.model.ModJar;
 import checkengine.core.version.ModVersion;
@@ -30,6 +31,12 @@ import java.util.TreeMap;
 public record PackSnapshot(String time, String minecraft, String loader, Map<String, Entry> mods) {
     public static final String FILE = "last-good-launch.properties";
 
+    /**
+     * Inside the file: when that launch reached the title screen (milliseconds). Compared instead of the file's
+     * modified date, which a copy or restore of the file changes (2026-12-01).
+     */
+    public static final String STARTED = "started";
+
     public record Entry(String name, String version, String file) {}
 
     /** The pack as it is on disk now (top-level mods only; when a mod is there twice, the newest counts). */
@@ -52,14 +59,20 @@ public record PackSnapshot(String time, String minecraft, String loader, Map<Str
 
     /** Saves under another name, e.g. the mods of the latest launch, whether it worked or not. */
     public void save(Path checkEngineFolder, String fileName) throws IOException {
+        save(checkEngineFolder, fileName, -1);
+    }
+
+    /** The same with the start time ({@link #STARTED}) inside the file, when {@code startedMillis} is 0 or more. */
+    public void save(Path checkEngineFolder, String fileName, long startedMillis) throws IOException {
         Properties p = new Properties();
         p.setProperty("time", time);
+        if (startedMillis >= 0) p.setProperty(STARTED, Long.toString(startedMillis));
         if (minecraft != null) p.setProperty("minecraft", minecraft);
         if (loader != null) p.setProperty("loader", loader);
         mods.forEach((id, e) -> p.setProperty("mod." + id, e.version() + "|" + e.file() + "|" + e.name()));
         Files.createDirectories(checkEngineFolder);
         try (Writer out = Files.newBufferedWriter(checkEngineFolder.resolve(fileName), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: the mods of the last launch that worked");
+            PropertiesFile.store(p, out, "Check Engine: the mods of the last launch that worked");
         }
     }
 
@@ -85,6 +98,27 @@ public record PackSnapshot(String time, String minecraft, String loader, Map<Str
             mods.put(key.substring(4), new Entry(parts[2], parts[0], parts[1]));
         }
         return new PackSnapshot(p.getProperty("time", "?"), p.getProperty("minecraft"), p.getProperty("loader"), mods);
+    }
+
+    /**
+     * When the launch saved in {@code file} reached the title screen: the time stored inside it; for older files
+     * without one, the file's modified date. -1 when there is no such file.
+     */
+    public static long startedAt(Path file) {
+        if (!Files.isRegularFile(file)) return -1;
+        Properties p = new Properties();
+        try (Reader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            p.load(in);
+            String started = p.getProperty(STARTED);
+            if (started != null) return Long.parseLong(started.strip());
+        } catch (IOException | RuntimeException e) {
+            // no stored time we can read: the file's date
+        }
+        try {
+            return Files.getLastModifiedTime(file).toMillis();
+        } catch (IOException e) {
+            return -1;
+        }
     }
 
     /** What's different in {@code now} compared to this (older) snapshot. */

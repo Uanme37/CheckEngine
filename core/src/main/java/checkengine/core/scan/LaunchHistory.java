@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -62,6 +63,16 @@ public final class LaunchHistory {
         public String text() {
             String s = "Started " + StartupTimes.secs(Math.max(0, extraMs())) + " slower than usual.";
             return changedSince.isEmpty() ? s : s + " Changed since then: " + changedSince + ".";
+        }
+
+        /**
+         * The toast line (2026-12-01): no full stop, the time with a space. "Started 84 s slower than usual",
+         * "Started 40 s slower than usual (changed since then: added Create +2 more)".
+         */
+        public String toastText() {
+            String t = StartupTimes.secs(Math.max(0, extraMs()));
+            String s = "Started " + t.substring(0, t.length() - 1) + " s slower than usual";
+            return changedSince.isEmpty() ? s : s + " (changed since then: " + changedSince + ")";
         }
     }
 
@@ -138,7 +149,7 @@ public final class LaunchHistory {
         }
         Files.createDirectories(folder);
         try (Writer out = Files.newBufferedWriter(folder.resolve(FILE), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: how long the last launches took to start (newest last)");
+            PropertiesFile.store(p, out, "Check Engine: how long the last launches took to start (newest last)");
         }
     }
 
@@ -152,7 +163,7 @@ public final class LaunchHistory {
     }
 
     /** Whether {@code ms} is clearly slower than {@code usual}: 20 s more and a quarter more. */
-    static boolean clearlySlower(long ms, long usual) {
+    public static boolean clearlySlower(long ms, long usual) {
         return usual > 0 && ms - usual >= SLOWER_MS && ms >= usual * (1 + SLOWER_SHARE);
     }
 
@@ -196,7 +207,7 @@ public final class LaunchHistory {
             Properties p = props(folder);
             p.setProperty("noticed", key);
             try (Writer out = Files.newBufferedWriter(folder.resolve(FILE), StandardCharsets.UTF_8)) {
-                p.store(out, "Check Engine: how long the last launches took to start (newest last)");
+                PropertiesFile.store(p, out, "Check Engine: how long the last launches took to start (newest last)");
             }
         } catch (IOException ignored) {
             // shown again next time

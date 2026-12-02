@@ -1,22 +1,21 @@
 package checkengine.client;
 
-import checkengine.ui.DashScreen;
-import checkengine.CheckEngine;
-import checkengine.ui.DashScreen.Btn;
-import checkengine.ui.DashScreen.Line;
-import checkengine.ui.DashScreen.Section;
 import checkengine.core.scan.Changes;
+import checkengine.core.ui.kit.Card;
+import checkengine.core.ui.kit.Card.Block;
+import checkengine.core.ui.kit.Kit;
 import checkengine.core.world.SafeRemove;
-import java.io.IOException;
+import checkengine.ui.CardScreen;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.neoforged.fml.loading.FMLPaths;
 
 /**
- * A mod went back to an older version since the pack last worked: worlds saved with the newer one can lose its
+ * A mod went back to an older version since the modpack last worked: worlds saved with the newer one can lose its
  * blocks or not open. Offer a backup of the worlds played last before one is opened.
  */
 final class DowngradeScreen {
@@ -41,60 +40,42 @@ final class DowngradeScreen {
         List<Path> worlds = SafeRemove.recentWorlds(FMLPaths.GAMEDIR.get(), WORLDS);
         if (worlds.isEmpty()) return null;
         shown = true;
-        List<Line> mods = new ArrayList<>();
+        List<Block> body = new ArrayList<>();
+        List<Object> mods = new ArrayList<>();
         for (Changes.Change c : down.subList(0, Math.min(5, down.size()))) {
-            mods.add(Line.text(c.name() + ": " + c.from() + " -> " + c.to()));
+            mods.add((mods.isEmpty() ? "" : "\n") + c.name() + ": " + c.from() + " -> " + c.to());
+            mods.add(Kit.TEXT);
         }
-        if (down.size() > 5) mods.add(Line.dim("and " + (down.size() - 5) + " more"));
-        List<Line> list = new ArrayList<>();
-        for (Path w : worlds) list.add(Line.text(w.getFileName().toString()));
+        if (down.size() > 5) {
+            mods.add("\n" + tr("checkengine.downgrade.more", down.size() - 5));
+            mods.add(Kit.MUTED);
+        }
+        body.add(new Card.Lamp(Card.LampKind.WARNING, mods.toArray()));
+        body.add(new Card.Gap(4));
+        body.add(new Card.Para(tr("checkengine.downgrade.why.1"), Kit.TEXT));
+        body.add(new Card.Para(tr("checkengine.downgrade.why.2"), Kit.MUTED));
+        body.add(new Card.Gap(4));
+        body.add(new Card.Heading(tr("checkengine.downgrade.worlds")));
+        for (Path w : worlds) body.add(new Card.Para(w.getFileName().toString(), Kit.TEXT));
         Runnable go = () -> {
             showing = null;
             Minecraft.getInstance().setScreen(next);
         };
-        return showing = new DashScreen(DashScreen.AMBER, "BACK UP YOUR WORLDS FIRST?", null, null, List.of(
-                new Section(down.size() == 1 ? "A MOD WENT BACK A VERSION" : "MODS WENT BACK A VERSION", DashScreen.AMBER,
-                        "!", mods),
-                new Section("WHY", DashScreen.AMBER, "?", DashScreen.lines(
-                        "Worlds saved with the newer version can lose blocks and items from it, or not open.",
-                        "A backup is a copy in your world list. Nothing else changes.")),
-                new Section("WORLDS PLAYED LAST", DashScreen.GREY, "▣", list)),
-                List.of(new Btn("Back up these worlds", () -> backUp(worlds, next), true,
-                                "Copies each world next to itself in your world list."),
-                        new Btn("Continue", go, false)), go);
+        List<SafeRemoveScreen.Backup> copies = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (Path w : worlds) {
+            copies.add(() -> SafeRemove.backup(w, "going back a version"));
+            names.add(w.getFileName().toString());
+        }
+        return showing = CardScreen.page(Kit.Icon.AMBER_LAMP, tr("checkengine.downgrade.name"), down.size() == 1
+                        ? tr("checkengine.downgrade.sub.one") : tr("checkengine.downgrade.sub.many"), Kit.AMBER, body,
+                List.of(new Card.Button("backup", tr("checkengine.downgrade.backup"))), true,
+                List.of(new Card.Button("close", tr("checkengine.screen.continue"))), go)
+                .on("close", go)
+                .on("backup", () -> SafeRemoveScreen.backUp(names, copies, next, s -> showing = s, go));
     }
 
-    private static void backUp(List<Path> worlds, Screen next) {
-        Screen working = new DashScreen(DashScreen.AMBER, "BACKING UP WORLDS...", null, null, List.of(
-                new Section("PLEASE WAIT", DashScreen.AMBER, "»", DashScreen.lines(
-                        "Copying " + worlds.size() + " world" + (worlds.size() == 1 ? "" : "s") + ". Big worlds take a minute."))),
-                List.of(), () -> {});
-        showing = working;
-        Minecraft.getInstance().setScreen(working);
-        Thread t = new Thread(() -> {
-            List<Line> lines = new ArrayList<>();
-            boolean ok = true;
-            for (Path w : worlds) {
-                try {
-                    lines.add(Line.text("\"" + SafeRemove.backup(w, "going back a version").getFileName() + "\""));
-                } catch (IOException | RuntimeException e) {
-                    CheckEngine.LOGGER.warn("Check Engine: couldn't back up {}", w.getFileName(), e);
-                    lines.add(Line.text("Couldn't copy \"" + w.getFileName() + "\": " + e.getMessage()));
-                    ok = false;
-                }
-            }
-            boolean done = ok;
-            Runnable go = () -> {
-                showing = null;
-                Minecraft.getInstance().setScreen(next);
-            };
-            Minecraft.getInstance().execute(() -> Minecraft.getInstance().setScreen(showing = new DashScreen(
-                    done ? DashScreen.GREEN : DashScreen.RED, done ? "WORLDS BACKED UP" : "SOME BACKUPS FAILED", null, null,
-                    List.of(new Section(done ? "IN YOUR WORLD LIST" : "WHAT HAPPENED", done ? DashScreen.GREEN : DashScreen.RED,
-                            done ? "✓" : "!", lines)),
-                    List.of(new Btn("Continue", go, true)), go)));
-        }, "Check Engine world backup");
-        t.setDaemon(true);
-        t.start();
+    private static String tr(String key, Object... args) {
+        return Component.translatable(key, args).getString();
     }
 }

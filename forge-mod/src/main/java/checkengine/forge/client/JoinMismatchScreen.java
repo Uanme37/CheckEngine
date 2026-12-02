@@ -1,6 +1,6 @@
 package checkengine.forge.client;
 
-import checkengine.ui.DashScreen;
+import checkengine.ui.CardScreen;
 import checkengine.core.scan.Finding;
 import checkengine.core.scan.JoinMismatch;
 import checkengine.core.scan.JoinMismatch.Failure;
@@ -36,41 +36,21 @@ import net.minecraftforge.network.NetworkRegistry;
 import org.apache.commons.lang3.tuple.Pair;
 
 /** Replaces Forge's "mod mismatch" kick screen with which mods to add, remove or update. */
-public final class JoinMismatchScreen extends DashScreen {
+public final class JoinMismatchScreen extends CardScreen {
 
 
     private JoinMismatchScreen(ModMismatchDisconnectedScreen original, Screen back, List<Finding> findings,
                                List<Failure> failures) {
-        super(RED, "CAN'T JOIN: MODS DON'T MATCH", null, null, sections(findings), buttons(original, back, failures),
-                () -> Minecraft.getInstance().setScreen(back));
-    }
-
-    /** What to add, remove or update, each with its fix. */
-    private static List<Section> sections(List<Finding> findings) {
-        List<Line> lines = new ArrayList<>();
-        for (Finding f : findings.subList(0, Math.min(10, findings.size()))) {
-            lines.add(Line.strong(f.title()));
-            if (f.fix() != null && !f.fix().isBlank()) lines.add(Line.dim(f.fix()));
-        }
-        if (findings.size() > 10) lines.add(Line.dim("...and " + (findings.size() - 10) + " more in the report"));
-        return List.of(new Section("YOUR MODS VS THE SERVER'S", RED, "!", lines));
-    }
-
-    private static List<Btn> buttons(ModMismatchDisconnectedScreen original, Screen back, List<Failure> failures) {
-        List<Btn> out = new ArrayList<>();
-        if (failures.stream().anyMatch(f -> f.kind() != Kind.OTHER)) {
-            out.add(new Btn("Fix it", () -> JoinFixScreens.start(failures, back), true,
-                    "Switches off mods the server doesn't have, and opens Modrinth for the versions you need to"
-                            + " download. Nothing is deleted, and Undo puts it all back."));
-        }
-        out.addAll(List.of(
-                new Btn("Continue", () -> Minecraft.getInstance().setScreen(back), out.isEmpty()),
-                new Btn("Open mods folder", () -> Util.getPlatform().openFile(FMLPaths.MODSDIR.get().toFile()), false),
-                new Btn("Open report", () -> Util.getPlatform().openFile(reportFile().toFile()), false,
-                        "The full list in a text file."),
-                new Btn("Details", () -> Minecraft.getInstance().setScreen(original), false,
-                        "The loader's own list of the channels that didn't match.")));
-        return out;
+        // The card itself is JoinPages.mismatch, the same on every game version; this class reads the loader's screen.
+        super(JoinPages.mismatchTitle(), (tab, dropped) -> JoinPages.mismatch(findings,
+                failures.stream().anyMatch(f -> f.kind() != Kind.OTHER)), () -> Minecraft.getInstance().setScreen(back));
+        on("close", () -> Minecraft.getInstance().setScreen(back));
+        // Switches off mods the server doesn't have and opens the pages of the ones to download; Undo puts it back
+        on("fix", () -> JoinFixScreens.start(failures, back));
+        on("mods", () -> Util.getPlatform().openFile(FMLPaths.MODSDIR.get().toFile()));
+        on("report", () -> Util.getPlatform().openFile(reportFile().toFile()));
+        // the loader's own list of the channels that didn't match
+        on("details", () -> Minecraft.getInstance().setScreen(original));
     }
 
     static Path reportFile() {

@@ -1,19 +1,21 @@
 package checkengine.forge.client;
 
-import checkengine.ui.DashScreen;
 import checkengine.forge.CheckEngine;
-import checkengine.ui.DashScreen.Btn;
-import checkengine.ui.DashScreen.Line;
-import checkengine.ui.DashScreen.Section;
 import checkengine.core.scan.Changes;
+import checkengine.core.ui.kit.Card;
+import checkengine.core.ui.kit.Card.Block;
+import checkengine.core.ui.kit.Kit;
 import checkengine.core.world.SafeRemove;
+import checkengine.ui.CardScreen;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 /** Before a world opens without a mod it still uses: what goes, a one-click backup, or the mod back on. */
@@ -29,22 +31,32 @@ final class SafeRemoveScreen {
         Minecraft.getInstance().setScreen(s);
     }
 
+    /** One world to copy: its name on screen, and the copying itself (gives back the copy's folder). */
+    interface Backup {
+        Path run() throws IOException;
+    }
+
     /** The screen, or null when no world uses a removed mod. */
     static Screen of(Screen next, List<SafeRemove.WorldHit> hits, Changes changes) {
         if (shown || hits.isEmpty()) return null;
         shown = true;
-        List<Section> sections = new ArrayList<>();
+        List<Block> body = new ArrayList<>();
         for (SafeRemove.WorldHit h : hits.subList(0, Math.min(3, hits.size()))) {
-            List<Line> lines = new ArrayList<>();
-            h.byMod().forEach((mod, u) -> lines.add(Line.text(mod + ": " + SafeRemove.describe(u))));
-            sections.add(new Section("WORLD: " + h.name().toUpperCase(), DashScreen.RED, "!", lines));
+            if (!body.isEmpty()) body.add(new Card.Gap(4));
+            List<Object> parts = new ArrayList<>(List.of(tr("checkengine.rescue.sub", h.name()), Kit.TEXT));
+            h.byMod().forEach((mod, u) -> {
+                parts.add("\n" + mod + ": " + SafeRemove.describe(u));
+                parts.add(Kit.MUTED);
+            });
+            body.add(new Card.Lamp(Card.LampKind.CRASHED, parts.toArray()));
         }
-        if (hits.size() > 3) {
-            sections.add(new Section("AND " + (hits.size() - 3) + " MORE WORLDS", DashScreen.GREY, "+", List.of()));
-        }
-        sections.add(new Section("GOOD TO KNOW", DashScreen.AMBER, "?", DashScreen.lines(
-                "Opening a world without the mod removes these for good, with what's inside them.",
-                "A backup is a copy in your world list: open it once the mod is back.")));
+        if (hits.size() > 3) body.add(new Card.Para(hits.size() == 4 ? tr("checkengine.saferemove.more.one")
+                : tr("checkengine.saferemove.more", hits.size() - 3), Kit.MUTED));
+        body.add(new Card.Gap(5));
+        body.add(new Card.Divider());
+        body.add(new Card.Gap(4));
+        body.add(new Card.Para(tr("checkengine.saferemove.know.1"), Kit.TEXT));
+        body.add(new Card.Para(tr("checkengine.saferemove.know.2"), Kit.MUTED));
         // A mod the player switched off (renamed to .disabled) can go straight back on.
         Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
         List<String> canPutBack = new ArrayList<>();
@@ -57,59 +69,75 @@ final class SafeRemoveScreen {
                 }
             }
         }
-        List<Btn> buttons = new ArrayList<>();
-        buttons.add(new Btn("Back up worlds", () -> backUp(hits, next), true,
-                "Copies each world above next to itself in your world list."));
         if (!canPutBack.isEmpty()) {
-            buttons.add(new Btn("Switch them back on and quit", () -> {
-                for (String f : canPutBack) {
-                    try {
-                        Files.move(mods.resolve(f + ".disabled"), mods.resolve(f));
-                    } catch (IOException e) {
-                        CheckEngine.LOGGER.warn("Check Engine: couldn't switch {} back on", f, e);
-                    }
-                }
-                showing = null;
-                Minecraft.getInstance().stop();
-            }, true, "Takes .disabled off their names. Start the game again to load them."));
+            body.add(new Card.Gap(5));
+            body.add(new Card.Row("putback", tr("checkengine.saferemove.putback"), tr("checkengine.saferemove.putback.summary")).keepingSummary());
         }
-        buttons.add(new Btn("Continue", () -> go(next), false));
-        return showing = new DashScreen(DashScreen.RED, "WORLDS STILL USE REMOVED MODS", null, null, sections, buttons,
-                () -> go(next));
+        List<Backup> copies = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (SafeRemove.WorldHit h : hits) {
+            copies.add(() -> SafeRemove.backup(h.folder()));
+            names.add(h.name());
+        }
+        return showing = CardScreen.page(Kit.Icon.RED_LAMP, tr("checkengine.saferemove.name"), hits.size() == 1
+                        ? tr("checkengine.saferemove.sub.one") : tr("checkengine.saferemove.sub.many", hits.size()), Kit.RED, body,
+                List.of(new Card.Button("backup", tr("checkengine.saferemove.backup"))), true,
+                List.of(new Card.Button("close", tr("checkengine.screen.continue"))), () -> go(next))
+                .on("close", () -> go(next))
+                .on("backup", () -> backUp(names, copies, next, s -> showing = s, () -> go(next)))
+                .on("putback", () -> {
+                    for (String f : SafeRemove.switchBackOn(mods, checkengine.forge.BootCheck.outputFolder(), canPutBack)) {
+                        CheckEngine.LOGGER.warn("Check Engine: couldn't switch {} back on", f);
+                    }
+                    showing = null;
+                    Minecraft.getInstance().stop();
+                });
     }
 
-    private static void backUp(List<SafeRemove.WorldHit> hits, Screen next) {
-        Screen working = new DashScreen(DashScreen.AMBER, "BACKING UP WORLDS...", null, null, List.of(
-                new Section("PLEASE WAIT", DashScreen.AMBER, "»", DashScreen.lines(
-                        "Copying " + hits.size() + " world" + (hits.size() == 1 ? "" : "s") + ". Big worlds take a minute."))),
-                List.of(), () -> {});
-        showing = working;
+    /**
+     * Copies worlds in the background: a page that says so, then what was copied (or what couldn't be). Shared with
+     * the "mods went back a version" screen.
+     *
+     * @param names  each world's name, for the line when its copy fails
+     * @param track  told which of our screens is open (26.1 may try to open the title screen over it)
+     * @param leave  what Continue does on the last page
+     */
+    static void backUp(List<String> names, List<Backup> copies, Screen next, Consumer<Screen> track, Runnable leave) {
+        Screen working = CardScreen.page(Kit.Icon.AMBER_LAMP, tr("checkengine.backup.working.name"), tr("checkengine.rescue.working.sub"),
+                Kit.AMBER, List.of(new Card.Para(copies.size() == 1 ? tr("checkengine.backup.working.one")
+                        : tr("checkengine.backup.working.many", copies.size()), Kit.TEXT)), List.of(), false, List.of(), () -> { });
+        track.accept(working);
         Minecraft.getInstance().setScreen(working);
         Thread t = new Thread(() -> {
-            List<Line> lines = new ArrayList<>();
+            List<Block> lines = new ArrayList<>();
             boolean ok = true;
-            for (SafeRemove.WorldHit h : hits) {
+            for (int i = 0; i < copies.size(); i++) {
                 try {
-                    Path copy = SafeRemove.backup(h.folder());
-                    lines.add(Line.text("\"" + copy.getFileName() + "\""));
+                    lines.add(new Card.Lamp(Card.LampKind.WORKED, "\"" + copies.get(i).run().getFileName() + "\"", Kit.TEXT));
                 } catch (IOException | RuntimeException e) {
-                    CheckEngine.LOGGER.warn("Check Engine: couldn't back up {}", h.name(), e);
-                    lines.add(Line.text("Couldn't copy \"" + h.name() + "\": " + e.getMessage()));
+                    CheckEngine.LOGGER.warn("Check Engine: couldn't back up {}", names.get(i), e);
+                    lines.add(new Card.Lamp(Card.LampKind.CRASHED, tr("checkengine.backup.failed.line", names.get(i), checkengine.core.ui.Problem.say(net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "back up world", e)), Kit.TEXT));
                     ok = false;
                 }
+                lines.add(new Card.Gap(2));
             }
             boolean done = ok;
             Minecraft.getInstance().execute(() -> {
-                Screen result = new DashScreen(done ? DashScreen.GREEN : DashScreen.RED,
-                        done ? "WORLDS BACKED UP" : "SOME BACKUPS FAILED", null, null, List.of(
-                        new Section(done ? "IN YOUR WORLD LIST" : "WHAT HAPPENED", done ? DashScreen.GREEN : DashScreen.RED,
-                                done ? "✓" : "!", lines)),
-                        List.of(new Btn("Continue", () -> go(next), true)), () -> go(next));
-                showing = result;
+                Screen result = CardScreen.page(done ? Kit.Icon.GREEN_LAMP : Kit.Icon.RED_LAMP,
+                        tr(done ? "checkengine.backup.done.name" : "checkengine.backup.failed.name"),
+                        tr(done ? "checkengine.backup.done.sub" : "checkengine.backup.failed.sub"), done ? Kit.GREEN : Kit.RED, lines,
+                        List.of(), false, List.of(new Card.Button("close", tr("checkengine.screen.continue"))), leave)
+                        .on("close", leave);
+                track.accept(result);
                 Minecraft.getInstance().setScreen(result);
             });
         }, "Check Engine world backup");
         t.setDaemon(true);
         t.start();
+    }
+
+    private static String tr(String key, Object... args) {
+        for (int i = 0; i < args.length; i++) if (!(args[i] instanceof String) && !(args[i] instanceof Number)) args[i] = String.valueOf(args[i]);
+        return Component.translatable(key, args).getString();
     }
 }

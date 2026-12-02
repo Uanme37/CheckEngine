@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
@@ -81,7 +82,7 @@ public final class KeptJars {
         now.forEach((n, k) -> p.setProperty(n, k.size() + "|" + k.modified() + "|" + k.sha1()));
         if (note != null) p.setProperty("#note", note);
         try (Writer out = Files.newBufferedWriter(store.resolve(INDEX), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: jars of the last launch that worked, kept as hard links in mods/");
+            PropertiesFile.store(p, out, "Check Engine: jars of the last launch that worked, kept as hard links in mods/");
         }
         return note;
     }

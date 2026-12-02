@@ -1,11 +1,11 @@
 package checkengine.client;
 
-import checkengine.ui.DashScreen;
 import checkengine.BootCheck;
-import checkengine.ui.DashScreen.Btn;
-import checkengine.ui.DashScreen.Line;
-import checkengine.ui.DashScreen.Section;
 import checkengine.core.scan.ReportSections;
+import checkengine.core.ui.kit.Card;
+import checkengine.core.ui.kit.Card.Block;
+import checkengine.core.ui.kit.Kit;
+import checkengine.ui.CardScreen;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -16,56 +16,60 @@ import java.util.Locale;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 
-/** The /checkengine scan report in game: one panel per finding, opened from "Open report" in chat. */
+/** The /checkengine scan report in game: each finding with its lines, opened from "Open report" in chat. */
 final class ReportScreen {
     private ReportScreen() {}
 
     static Screen open() {
         Path file = BootCheck.outputFolder().resolve("scan-report.txt");
         Runnable close = () -> Minecraft.getInstance().setScreen(null);
+        // "Done": this page is opened from the chat, it isn't in front of the game starting
+        List<Card.Button> done = List.of(new Card.Button("close", tr("checkengine.screen.done")));
         String text;
         try {
             text = Files.readString(file, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            return new DashScreen(DashScreen.BLUE, "NO REPORT HERE YET", null, null, List.of(new Section("WHERE IS IT",
-                    DashScreen.BLUE, "i", List.of(Line.text("Run /checkengine scan first."),
-                    Line.dim("On a server the report is saved on the server, in checkengine/scan-report.txt.")))),
-                    List.of(new Btn("Continue", close, true)), close);
+            return CardScreen.page(Kit.Icon.OFF_LAMP, tr("checkengine.report.none.name"), tr("checkengine.report.none.sub"), Kit.MUTED,
+                    List.of(new Card.Para(tr("checkengine.report.none.1"), Kit.TEXT), new Card.Para(tr("checkengine.report.none.2"), Kit.MUTED)),
+                    List.of(), false, done, close).on("close", close);
         }
         ReportSections.Parsed report = ReportSections.parse(text);
-        List<Section> sections = new ArrayList<>();
+        List<Block> body = new ArrayList<>();
         boolean problems = false;
         boolean warnings = false;
         for (ReportSections.Block b : report.blocks()) {
-            int tone = switch (b.severity()) {
-                case "ERROR" -> DashScreen.RED;
-                case "WARNING" -> DashScreen.AMBER;
-                default -> DashScreen.BLUE;
-            };
             problems |= b.severity().equals("ERROR");
             warnings |= b.severity().equals("WARNING");
-            List<Line> lines = new ArrayList<>();
+            if (!body.isEmpty()) body.add(new Card.Gap(5));
+            body.add(new Card.Lamp(switch (b.severity()) {
+                case "ERROR" -> Card.LampKind.CRASHED;
+                case "WARNING" -> Card.LampKind.WARNING;
+                default -> Card.LampKind.OFF;
+            }, b.title(), Kit.TEXT));
             for (ReportSections.Entry e : b.lines()) {
-                lines.add(switch (e.kind()) {
-                    case ITEM -> Line.text("- " + e.text());
-                    case MORE -> Line.dim("   " + e.text());
-                    case HEADING -> Line.strong(e.text());
-                    case FIX -> Line.strong("Fix: " + e.text());
-                    case TEXT -> Line.dim(e.text());
+                body.add(switch (e.kind()) {
+                    case ITEM -> new Card.Para("- " + e.text(), Kit.TEXT);
+                    case MORE -> new Card.Para("   " + e.text(), Kit.MUTED);
+                    case HEADING -> new Card.Para(e.text(), Kit.TEXT);
+                    case FIX -> new Card.Para(tr("checkengine.report.fix", e.text()), Kit.TEXT);
+                    case TEXT -> new Card.Para(e.text(), Kit.MUTED);
                 });
             }
-            sections.add(new Section(b.title().toUpperCase(Locale.ROOT), tone, tone == DashScreen.BLUE ? "i" : "!", lines));
         }
-        if (sections.isEmpty()) {
-            sections.add(new Section("ALL GOOD", DashScreen.GREEN, "✓", List.of(Line.text("No problems found."))));
-        }
-        int tone = problems ? DashScreen.RED : warnings ? DashScreen.AMBER : DashScreen.GREEN;
-        String summary = report.summary().isEmpty() ? "SCAN REPORT"
-                : report.summary().replaceAll("\\.$", "").toUpperCase(Locale.ROOT);
-        return new DashScreen(tone, summary, null, null, sections, List.of(
-                new Btn("Continue", close, true),
-                new Btn("Open as text", () -> Util.getPlatform().openFile(file.toFile()), false,
-                        "The same report in a text file, to copy from or send.")), close);
+        if (body.isEmpty()) body.add(new Card.Lamp(Card.LampKind.WORKED, tr("checkengine.report.ok"), Kit.TEXT));
+        body.add(new Card.Gap(5));
+        body.add(new Card.Row("text", tr("checkengine.report.open_text"), tr("checkengine.report.open_text.summary")));
+        // The report's own first line is the headline ("2 problems, 1 warning")
+        String summary = report.summary().isEmpty() ? null : report.summary().replaceAll("\\.$", "");
+        return CardScreen.page(problems ? Kit.Icon.RED_LAMP : warnings ? Kit.Icon.AMBER_LAMP : Kit.Icon.GREEN_LAMP,
+                tr("checkengine.report.name"), summary == null ? tr("checkengine.report.sub") : summary,
+                problems ? Kit.RED : warnings ? Kit.AMBER : Kit.GREEN, body, List.of(), false, done, close)
+                .on("close", close).on("text", () -> Util.getPlatform().openFile(file.toFile()));
+    }
+
+    private static String tr(String key, Object... args) {
+        return Component.translatable(key, args).getString();
     }
 }

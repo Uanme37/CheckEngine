@@ -56,7 +56,8 @@ public final class ConfigStrip {
     /** Starts a search over these config files (see {@link #suspects}). */
     public static StripMine.State start(Path gameDir, Path checkEngineFolder, List<String> suspects, String crash,
                                         boolean startup, boolean applyNow) throws IOException {
-        if (suspects.size() < 2) throw new IOException("Misfire needs at least 2 changed config files to search.");
+        if (suspects.size() < 2) throw new IOException(checkengine.core.text.Lang.get("find.error.too_few_configs"));
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
         List<String> notes = List.of("Searching the " + suspects.size() + " config files changed since the modpack "
                 + "last worked (no mod changed)");
         StripMine.State s = new StripMine.State(crash, startup, StripMine.Status.PENDING, 1, suspects,

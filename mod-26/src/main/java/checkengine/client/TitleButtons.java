@@ -39,6 +39,11 @@ public final class TitleButtons {
     private static TitleButtonState state;
     /** A crash since the pack last worked: the lamp stays red until a launch works again. */
     private static boolean crashed;
+    /**
+     * A crash another crash mod catches while the title screen shows (the game carries on) must turn the button red:
+     * once a second the crash-reports folder's date is read, and only when it changed is {@link #crashed} read again.
+     */
+    private static long crashedReadAt, crashStamp;
     /** Whether there was room for the start time beside the button. */
     private static boolean caption = true;
     /**
@@ -62,7 +67,9 @@ public final class TitleButtons {
         Path ce = BootCheck.outputFolder();
         if (!Quiet.titleButton(ce, ce.getParent()) || StripMine.running(ce) != null) return;
         state = state(crashUnseen);
+        crashStamp = checkengine.core.crash.CrashDoctor.crashFolderStamp(ce.getParent());
         crashed = checkengine.core.crash.CrashDoctor.crashedSinceItWorked(ce.getParent(), ce);
+        crashedReadAt = System.currentTimeMillis();
         // Placed once, when the screen is built (like Create's and Quark's buttons), so a menu mod's layout
         // (FancyMenu) can move or hide it afterwards and keep it that way.
         Placement.Box spot = spot(screen, widgets, ce.getParent());
@@ -72,7 +79,7 @@ public final class TitleButtons {
         caption = TitleButton.caption();
         button = new FadeButton(spot.x(), spot.y(), TitleButton.SIZE, TitleButton.SIZE, Component.literal(""),
                 b -> Minecraft.getInstance().setScreen(HubScreen.open(screen)));
-        button.setTooltip(Tooltip.create(Component.literal(state.tooltip())));
+        button.setTooltip(Tooltip.create(Component.literal(tooltip(state, crashed))));
         TitleButton.identify(button, "checkengine_title_button");
         anchor = TitleButton.anchor();
         if (anchor != null) {
@@ -106,11 +113,31 @@ public final class TitleButtons {
         settle(screen);
         // The first title screen fades its buttons in: the lamp, time and "!" come with our button, not before it
         if (button.fade() < 0.5f) return;
-        boolean red = state.broken() || crashed;
-        boolean amber = state.slower() || state.alert();
+        // a crash another crash mod caught (the game carried on) can land after the screen was built: one folder date a
+        // second, the folder itself only when that date changed
+        if (System.currentTimeMillis() - crashedReadAt > 1000) {
+            crashedReadAt = System.currentTimeMillis();
+            long stamp = checkengine.core.crash.CrashDoctor.crashFolderStamp(BootCheck.outputFolder().getParent());
+            boolean now = crashed;
+            if (stamp != crashStamp) {
+                crashStamp = stamp;
+                now = checkengine.core.crash.CrashDoctor.crashedSinceItWorked(BootCheck.outputFolder().getParent(), BootCheck.outputFolder());
+            }
+            if (now != crashed) {
+                crashed = now;
+                button.setTooltip(Tooltip.create(Component.literal(tooltip(state, crashed))));
+            }
+        }
+        // the same lamp rule as the header of MODPACK HEALTH
+        TitleButtonState.Lamp light = state.lamp(crashed);
+        boolean red = light == TitleButtonState.Lamp.RED;
+        boolean amber = light == TitleButtonState.Lamp.AMBER;
         int lamp = red ? UanColors.RED : amber ? UanColors.AMBER : UanColors.GREEN;
         TitleButton.draw(g, Minecraft.getInstance().font, button.getX(), button.getY(), lamp,
-                caption ? state.caption() + (state.alert() ? " !" : "") : "", red || amber ? lamp : UanColors.TEXT);
+                caption ? state.caption() + (state.showsAlert(crashed) ? " !" : "") : "",
+                // the words beside the button in the kit's colours (the same red, amber and text as on the cards)
+                0xFF000000 | (red ? checkengine.core.ui.kit.Kit.RED : amber ? checkengine.core.ui.kit.Kit.AMBER
+                        : checkengine.core.ui.kit.Kit.TEXT));
     }
 
     /**
@@ -156,6 +183,17 @@ public final class TitleButtons {
         return false;
     }
 
+    /** The tooltip: what each mark means, in a few words. */
+    private static String tooltip(TitleButtonState s, boolean crashed) {
+        StringBuilder sb = new StringBuilder("Check Engine");
+        // red for a crash: that comes first, before the start time (2026-12-01)
+        if (crashed) sb.append('\n').append(Component.translatable("checkengine.title.crashed").getString());
+        if (!s.time().isEmpty()) sb.append('\n').append(Component.translatable("checkengine.title.last_start", s.time()).getString());
+        if (s.slower()) sb.append('\n').append(Component.translatable("checkengine.title.slower").getString());
+        if (s.showsAlert(crashed)) sb.append('\n').append(Component.translatable("checkengine.title.alert").getString());
+        return sb.append('\n').append(Component.translatable("checkengine.title.open").getString()).toString();
+    }
+
     static TitleButtonState state(boolean crashUnseen) {
         Path ce = BootCheck.outputFolder();
         Report report = BootCheck.ready(); // never waits on the title screen
@@ -174,13 +212,13 @@ public final class TitleButtons {
     }
 
     /**
-     * The slower-start notice for a toast, once per slowdown: "Started 40 s slower than usual. Changed since then:
-     * added Create +2 more." Null when there's none, or the player only wants to hear about breakage.
+     * The slower-start notice for a toast, once per slowdown: "Started 40 s slower than usual (changed since then:
+     * added Create +2 more)" Null when there's none, or the player only wants to hear about breakage.
      */
     public static String slowerNotice() {
         Path ce = BootCheck.outputFolder();
         if (Quiet.onlyWhenItBreaks(ce) || StripMine.running(ce) != null || PackInfo.load(ce.getParent()).quiet()) return null;
         LaunchHistory.Slower s = LaunchHistory.noticeOnce(ce);
-        return s == null ? null : s.text();
+        return s == null ? null : s.toastText();
     }
 }

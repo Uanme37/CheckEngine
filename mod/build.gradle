@@ -79,3 +79,8 @@ idea {
         downloadJavadoc = true
     }
 }
+
+// The parts kit's test page and its /cekit opener are for development games only: never in a jar.
+tasks.named('jar') {
+    exclude 'checkengine/devkit/**'
+}

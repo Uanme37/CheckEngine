@@ -14,6 +14,8 @@ import java.util.regex.Pattern;
  * instead, and its "Problematic frame" names the file that crashed. This turns that into a plain explanation.
  */
 public final class NativeCrash {
+    static final String OUTSIDE_JAVA = "outside-java";
+
     /** The first line of every hs_err_pid file. */
     public static final String MARKER = "A fatal error has been detected by the Java Runtime Environment";
     public static final String CODE = "native-crash";
@@ -65,7 +67,7 @@ public final class NativeCrash {
                     noReport + " " + frame + " reads images (textures, fonts, the modpack icon), so one of them is "
                             + "probably broken or far too big.",
                     "Try without your resource packs first. If it still happens, a mod's textures are the cause: "
-                            + CrashTranslator.STRIP_MINE_HINT, List.of()));
+                            + CrashTranslator.findHint(), List.of()));
         } else if (lib.contains("glfw") || lib.startsWith("libx11") || lib.startsWith("libxcb")) {
             // The window and keyboard layer: the driver is one cause of many (input methods, overlays, Wayland, old
             // Java), so no driver-first advice and no "sure".
@@ -75,7 +77,7 @@ public final class NativeCrash {
                             + "file alone Check Engine can't tell what upset it.",
                     "Things that cause this: an input method or chat mod (typing in other languages), an overlay "
                             + "program (Discord, MSI Afterburner, OBS), Wayland on Linux (try an X11 session), an old "
-                            + "Java, or the graphics driver. " + CrashTranslator.STRIP_MINE_HINT, List.of()));
+                            + "Java, or the graphics driver. " + CrashTranslator.findHint(), List.of()));
         } else if (gameLibrary(lib)) {
             // Comes with Minecraft itself (LWJGL's memory allocator, the old Twitch SDK): not a mod's native code.
             notSure = true;
@@ -83,7 +85,7 @@ public final class NativeCrash {
                     noReport + " " + frame + " ships with Minecraft itself, not with a mod. Something handed it bad "
                             + "data, often a rendering or performance mod, sometimes the Java version."
                             + (modCode == null ? "" : " The last Java code running was " + modCode + "."),
-                    "Try the Java the launcher picks. If it keeps happening: " + CrashTranslator.STRIP_MINE_HINT,
+                    "Try the Java the launcher picks. If it keeps happening: " + CrashTranslator.findHint(),
                     List.of()));
         } else if (lib.startsWith("lwjgl") || lib.startsWith("liblwjgl") || lib.contains("libegl")
                 || lib.contains("libgldispatch")) {
@@ -126,13 +128,13 @@ public final class NativeCrash {
                             + "native code (physics, video, sound or performance mods ship these)."
                             + (modCode == null ? "" : " The last Java code running was " + modCode + "."),
                     "Update or remove the mod that comes with " + frame + ". "
-                            + CrashTranslator.STRIP_MINE_HINT, List.of()));
+                            + CrashTranslator.findHint(), List.of()));
         } else {
             out.add(new Finding(Severity.ERROR, CODE, "The game crashed outside Java (" + signal + ")",
                     noReport + (modCode == null ? "" : " The last Java code running was " + modCode + "."),
                     "From this file alone Check Engine can't tell what did it: the graphics driver, an overlay program "
-                            + "and a mod's native code are the usual causes. " + CrashTranslator.STRIP_MINE_HINT,
-                    List.of()));
+                            + "and a mod's native code are the usual causes. " + CrashTranslator.findHint(),
+                    List.of()).kind(OUTSIDE_JAVA));
         }
         CrashTranslator.Explanation e = new CrashTranslator.Explanation("The game closed: " + signal, frame, out);
         return notSure ? e.with(CrashTranslator.Confidence.NOT_SURE, List.of()) : e;

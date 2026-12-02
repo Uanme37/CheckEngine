@@ -1,5 +1,6 @@
 package checkengine.core.strip;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.model.ModJar;
 import checkengine.core.scan.PackSnapshot;
 import java.io.IOException;
@@ -45,6 +46,7 @@ public final class UndoNewMods {
      * those once it has closed.
      */
     public static List<String> apply(Path modsFolder, Path checkEngineFolder, List<String> jars) throws IOException {
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
         Set<String> all = new LinkedHashSet<>(switchedOff(checkEngineFolder));
         all.addAll(jars);
         Properties p = new Properties();
@@ -52,7 +54,7 @@ public final class UndoNewMods {
         p.setProperty("jars", String.join("|", all));
         Files.createDirectories(checkEngineFolder);
         try (Writer out = Files.newBufferedWriter(checkEngineFolder.resolve(FILE), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: mods switched off by Undo new mods (put back with the CLI's putback command)");
+            PropertiesFile.store(p, out, "Check Engine: mods switched off by Undo new mods (put back with the CLI's putback command)");
         }
         return StripMine.switchOff(modsFolder, jars);
     }
@@ -73,6 +75,7 @@ public final class UndoNewMods {
 
     /** Switches them back on. Returns the jars put back; a jar the player removed meanwhile is just skipped. */
     public static List<String> putBack(Path modsFolder, Path checkEngineFolder) throws IOException {
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
         List<String> back = new ArrayList<>();
         StripMine.removePending(modsFolder, switchedOff(checkEngineFolder));
         for (String f : switchedOff(checkEngineFolder)) {

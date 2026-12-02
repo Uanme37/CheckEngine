@@ -64,4 +64,27 @@ class OneLookTest {
         assertTrue(UiText.closes("Continue") && UiText.closes("Cancel") && UiText.closes("Quit"));
         assertFalse(UiText.closes("Full error"));
     }
+
+    @Test
+    void theSameLinesInAnotherOrderAreNotAChange() throws Exception {
+        // FTB Chunks writes its mob list back in another order on every start
+        assertTrue(sameFile("x.snbt", "{\n\t\"a\": true\n\t\"b\": false\n}\n", "{\n\t\"b\": false\n\t\"a\": true\n}\n"));
+        assertTrue(sameFile("x.toml", "a = 1\nb = 2\n", "b = 2\na = 1\n"));
+        assertFalse(sameFile("x.toml", "a = 1\nb = 2\n", "b = 2\na = 2\n"), "a value changed");
+        assertFalse(sameFile("x.toml", "a = 1\n", "a = 1\na = 1\n"), "a line more");
+    }
+
+    @Test
+    void scriptsAndJsonListsKeepTheirLineOrder() throws Exception {
+        assertFalse(sameFile("x.js", "first()\nsecond()\n", "second()\nfirst()\n"));
+        assertFalse(sameFile("x.json", "[\n\"a\",\n\"b\"\n]\n", "[\n\"b\",\n\"a\"\n]\n"));
+    }
+
+    private boolean sameFile(String name, String a, String b) throws Exception {
+        Path x = Files.createDirectories(dir.resolve("a")).resolve(name);
+        Path y = Files.createDirectories(dir.resolve("b")).resolve(name);
+        Files.writeString(x, a);
+        Files.writeString(y, b);
+        return ConfigCheckpoint.sameButComments(x, y);
+    }
 }

@@ -64,6 +64,8 @@ public class EarlyCheck implements IDependencyLocator {
         // Did the last session that reached the title screen really work (no crash after)? Settle that before
         // anything compares against the last good launch.
         Path folder = FMLPaths.GAMEDIR.get().resolve("checkengine");
+        // the game isn't running yet: the window takes the player's language from the game's settings file
+        checkengine.core.text.Lang.use(checkengine.core.text.Lang.languageFromOptions(FMLPaths.GAMEDIR.get()));
         Path report = folder.resolve(REPORT_FILE);
         LaunchIntercept.Message repeat;
         List<LoadBlockers.Blocker> rules;
@@ -124,11 +126,19 @@ public class EarlyCheck implements IDependencyLocator {
      * Pre-Launch Failure Intercept: on a player's game, show the Check Engine window now, before the loading screen.
      * Quit closes the game right away instead of waiting for the whole pack to load just to see the error.
      */
+    /** One line saying which letters the window used and why (the game's own, or system letters). */
+    private static void logLetters() {
+        String letters = LaunchIntercept.windowLetters();
+        if (letters != null) LOGGER.info("Check Engine: window letters: {}", letters);
+    }
+
     private static void intercept(LaunchIntercept.Message message, Path folder) {
         if (message == null || FMLLoader.getDist() != Dist.CLIENT || !LaunchIntercept.enabled(folder)) return;
         if (!LaunchIntercept.shows(message, FMLPaths.GAMEDIR.get())) return;
         LOGGER.warn("Check Engine: {}", message.toText().replace('\n', ' '));
-        if (LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get()) == LaunchIntercept.Choice.QUIT) {
+        LaunchIntercept.Choice choice = LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get());
+        logLetters();
+        if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);
         }
@@ -243,7 +253,9 @@ public class EarlyCheck implements IDependencyLocator {
             return;
         }
         LOGGER.warn("Check Engine: {}", w.toText());
-        if (LaunchIntercept.askSetting(w, folder) == LaunchIntercept.Choice.QUIT) {
+        LaunchIntercept.Choice choice = LaunchIntercept.askSetting(w, folder);
+        logLetters();
+        if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);
         }

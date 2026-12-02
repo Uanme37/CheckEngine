@@ -1,12 +1,12 @@
 package checkengine.client;
 
-import checkengine.ui.DashScreen;
 import checkengine.BootCheck;
-import checkengine.ui.DashScreen.Btn;
-import checkengine.ui.DashScreen.Line;
-import checkengine.ui.DashScreen.Section;
 import checkengine.core.crash.JoinFailure;
 import checkengine.core.scan.Finding;
+import checkengine.core.ui.kit.Card;
+import checkengine.core.ui.kit.Card.Block;
+import checkengine.core.ui.kit.Kit;
+import checkengine.ui.CardScreen;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.neoforged.fml.loading.FMLPaths;
 
 /**
@@ -44,17 +45,15 @@ final class JoinFailScreen {
         JoinFailure.Result r = log == null ? null : JoinFailure.fromLog(log);
         if (r != null && recentOnly && !recent(log)) r = null;
         if (r == null) {
-            return new DashScreen(DashScreen.AMBER, "THE SERVER COULDN'T LOAD YOU", null, null, List.of(new Section(
-                    "INVALID PLAYER DATA", DashScreen.AMBER, "!", List.of(
-                    Line.text("The server couldn't put you into the world. The reason is in the server's own log,"
-                            + " not on your PC."),
-                    Line.strong("Ask the server owner to run /checkengine join (needs Check Engine on the server),"
-                            + " or to look for \"Couldn't place player in world\" in the server log."),
-                    Line.dim("Often a mod that saves player data (permissions, homes, backpacks) can't read yours.")))),
-                    List.of(new Btn("Continue", close, true)), close);
+            // The reason is on the server: say who can find it.
+            return CardScreen.page(Kit.Icon.AMBER_LAMP, tr("checkengine.join.server.name"), tr("checkengine.join.invalid_data"), Kit.AMBER,
+                    List.of(new Card.Para(tr("checkengine.join.server.1"), Kit.TEXT), new Card.Gap(3),
+                            new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.join.server.2"), Kit.TEXT), new Card.Gap(3),
+                            new Card.Para(tr("checkengine.join.server.3"), Kit.MUTED)),
+                    List.of(), false, List.of(new Card.Button("close", tr("checkengine.screen.continue"))), close).on("close", close);
         }
         JoinFailure.markShown(BootCheck.outputFolder(), r);
-        return explained(r, "YOUR JOIN FAILED", close, "Continue");
+        return explained(r, tr("checkengine.join.failed.name"), close);
     }
 
     /** On the title screen: the last session had a kick nobody explained (the popup missed it). Null when none. */
@@ -62,28 +61,34 @@ final class JoinFailScreen {
         JoinFailure.Result r = JoinFailure.lastSession(FMLPaths.GAMEDIR.get(),
                 BootCheck.outputFolder());
         if (r == null) return null;
-        return explained(r, "LAST TIME, A JOIN FAILED", () -> {
+        return explained(r, tr("checkengine.join.failed.last.name"), () -> {
             JoinFailure.markShown(BootCheck.outputFolder(), r);
             Minecraft.getInstance().setScreen(next);
-        }, "Continue");
+        });
     }
 
-    private static Screen explained(JoinFailure.Result r, String headline, Runnable close, String closeLabel) {
+    private static Screen explained(JoinFailure.Result r, String headline, Runnable close) {
         Path logs = FMLPaths.GAMEDIR.get().resolve("logs");
         Finding f = r.finding();
-        List<Line> lines = new ArrayList<>();
-        for (String l : f.detail().split("\n")) lines.add(l.startsWith("The error:") ? Line.clip(oneLine(l)) : Line.text(l));
-        List<Section> sections = new ArrayList<>();
-        // The fix first: it's what the player came for. The full error is in the log (Open logs folder).
-        sections.add(new Section("FIX", DashScreen.GREEN, "✓", List.of(Line.strong(f.fix()))));
-        sections.add(new Section(f.title().toUpperCase(java.util.Locale.ROOT), DashScreen.RED, "!", lines));
-        return new DashScreen(DashScreen.RED, headline, "JOIN", "INVALID PLAYER DATA", sections, List.of(
-                new Btn(closeLabel, close, true),
-                new Btn("Open logs folder", () -> Util.getPlatform().openFile(logs.toFile()), false,
-                        "latest.log has the full error")), close);
+        List<Block> body = new ArrayList<>();
+        // What happened, then the fix: it's what the player came for. The full error is in the log (the row below).
+        List<Object> parts = new ArrayList<>(List.of(f.title(), Kit.TEXT));
+        for (String l : f.detail().split("\n")) {
+            parts.add("\n" + (l.startsWith("The error:") ? oneLine(l) : l));
+            parts.add(Kit.MUTED);
+        }
+        body.add(new Card.Lamp(Card.LampKind.CRASHED, parts.toArray()));
+        body.add(new Card.Gap(4));
+        body.add(new Card.Heading(tr("checkengine.crash.tab.fix")));
+        body.add(new Card.Para(f.fix(), Kit.TEXT));
+        body.add(new Card.Gap(5));
+        body.add(new Card.Row("logs", tr("checkengine.join.open_logs"), tr("checkengine.join.open_logs.summary")));
+        return CardScreen.page(Kit.Icon.RED_LAMP, headline, tr("checkengine.join.invalid_data"), Kit.RED, body, List.of(), false,
+                List.of(new Card.Button("close", tr("checkengine.screen.continue"))), close)
+                .on("close", close).on("logs", () -> Util.getPlatform().openFile(logs.toFile()));
     }
 
-    /** "The error: NullPointerException: Cannot invoke ...", without the exception's package (the screen cuts it). */
+    /** "The error: NullPointerException: Cannot invoke ...", without the exception's package. */
     private static String oneLine(String error) {
         return error.replaceFirst("^The error: (?:[a-z0-9_]+\\.)+", "The error: ");
     }
@@ -98,5 +103,9 @@ final class JoinFailScreen {
         long seconds = Duration.between(t, LocalTime.now()).getSeconds();
         if (seconds < 0) seconds += 24 * 3600; // past midnight
         return seconds <= 120;
+    }
+
+    private static String tr(String key, Object... args) {
+        return Component.translatable(key, args).getString();
     }
 }

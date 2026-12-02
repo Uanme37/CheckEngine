@@ -1,5 +1,6 @@
 package checkengine.core.strip;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.model.ModJar;
 import checkengine.core.model.Side;
 import checkengine.core.scan.Changes;
@@ -18,6 +19,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +38,10 @@ public final class GoBack {
     public static final String FILE = "go-back.properties";
     /** Old jars to put in once the new jar of the same name is out of the way (it was locked). */
     static final String PENDING_FILE = "go-back-pending.txt";
+    /** Record keys "placed.<jar>": the SHA-256 of an old jar Go back placed in mods/. */
+    private static final String HASH = "placed.";
+    /** Where Put it back moves the old versions Go back placed: Check Engine's kept copies, never cleared. */
+    public static final String KEPT_OLD = "kept-old-versions";
 
     /** An old version to put back: {@code oldJar} from the kept links, and {@code newJar} to switch off (or null). */
     public record Restore(String name, String oldJar, String newJar) {}
@@ -47,9 +53,21 @@ public final class GoBack {
      * @param configs  config files that go back
      * @param note     why no old jars were kept at all ("on another drive"), or null
      * @param since    when the pack last worked ("2026-10-28T10:00"), or null
+     * @param jarNames jar file -> the name of the mod in it, as the jar calls itself: lines name mods, not files
      */
     public record Plan(List<String> turnOff, List<Restore> restore, List<String> notKept,
-                       List<ConfigCheckpoint.Change> configs, String note, String since) {
+                       List<ConfigCheckpoint.Change> configs, String note, String since, Map<String, String> jarNames) {
+        public Plan(List<String> turnOff, List<Restore> restore, List<String> notKept,
+                    List<ConfigCheckpoint.Change> configs, String note, String since) {
+            this(turnOff, restore, notKept, configs, note, since, Map.of());
+        }
+
+        /** The mod in {@code jar} by its own name, or the file name when the jar gave none. */
+        public String nameOf(String jar) {
+            String n = jarNames == null ? null : jarNames.get(jar);
+            return n == null || n.isBlank() ? jar : n;
+        }
+
         /** Whether there are mods to change (not only configs). */
         public boolean hasMods() {
             return !turnOff.isEmpty() || !restore.isEmpty();
@@ -82,7 +100,9 @@ public final class GoBack {
             if (!turnOff.isEmpty()) parts.add("turn off " + count(turnOff.size(), "new mod"));
             long updated = restore.stream().filter(r -> r.newJar() != null).count();
             long removed = restore.size() - updated;
-            if (updated > 0) parts.add("put back the old version of " + count((int) updated, "mod"));
+            // the version from when it worked can be the newer one (a mod that went back): not "old" (2026-12-02)
+            if (updated > 0) parts.add("switch " + count((int) updated, "mod") + " back to the version" + (updated == 1 ? "" : "s")
+                    + " that worked");
             if (removed > 0) parts.add("put back " + count((int) removed, "removed mod"));
             long added = configs.stream().filter(c -> c.kind() == ConfigCheckpoint.Kind.ADDED).count();
             if (configs.size() > added) parts.add("put back " + count((int) (configs.size() - added), "config file"));
@@ -95,9 +115,9 @@ public final class GoBack {
         /** One line per thing that changes, in player words, then what can't be put back. */
         public List<String> lines() {
             List<String> out = new ArrayList<>();
-            for (String j : turnOff) out.add("Turn off " + j);
+            for (String j : turnOff) out.add("Turn off " + nameOf(j));
             for (Restore r : restore) {
-                out.add(r.newJar() != null ? "Put back the old " + r.name() + " (" + r.oldJar() + ")"
+                out.add(r.newJar() != null ? "Switch " + r.name() + " back to the version that worked (" + r.oldJar() + ")"
                         : "Put back " + r.name() + " (" + r.oldJar() + ")");
             }
             for (String n : notKept) out.add(n + ": old version not kept, can't put it back");
@@ -150,7 +170,13 @@ public final class GoBack {
             }
         }
         List<ConfigCheckpoint.Change> configs = ConfigCheckpoint.changes(gameDir, checkEngineFolder);
-        return new Plan(turnOff, restore, notKept, configs, note, last.time());
+        Map<String, String> names = new java.util.HashMap<>();
+        for (String j : turnOff) {
+            ModJar jar = jars.get(j);
+            String n = jar == null || jar.mods().isEmpty() ? null : jar.mods().get(0).displayName();
+            if (n != null && !n.isBlank() && !n.contains("$")) names.put(j, n.strip());
+        }
+        return new Plan(turnOff, restore, notKept, configs, note, last.time(), Map.copyOf(names));
     }
 
     /** Whether {@code live} is still the jar that was kept (or its version is just a placeholder that wasn't read). */
@@ -192,13 +218,31 @@ public final class GoBack {
             if (switchedOff) on.add(r.oldJar());
             else if (KeptJars.usable(checkEngineFolder, r.oldJar()) != null) putIn.add(r.oldJar());
         }
-        boolean withConfigs = configs && !plan.configs().isEmpty();
+        // A Go back that was never put back: this one adds to its record, so Put it back still undoes both. (A second
+        // record used to replace the first, and the first Go back's mods could no longer be put back.) Its configs
+        // already went back to when it worked: this time only the mods do.
+        Properties earlier = load(checkEngineFolder.resolve(FILE));
+        boolean earlierConfigs = earlier != null && earlier.getProperty("configs") != null;
+        boolean withConfigs = configs && !plan.configs().isEmpty() && !earlierConfigs;
         Path undo = withConfigs ? ConfigCheckpoint.undoFolder(checkEngineFolder) : null;
         Properties p = new Properties();
         p.setProperty("time", LocalDateTime.now().withNano(0).toString());
-        p.setProperty("off", String.join("|", off));
-        p.setProperty("in", String.join("|", putIn));
-        p.setProperty("on", String.join("|", on));
+        p.setProperty("off", joined(earlier, "off", off));
+        p.setProperty("in", joined(earlier, "in", putIn));
+        p.setProperty("on", joined(earlier, "on", on));
+        // what each old jar placed in mods/ holds: Put it back moves only a file that still matches
+        if (earlier != null) {
+            for (String k : earlier.stringPropertyNames()) if (k.startsWith(HASH)) p.setProperty(k, earlier.getProperty(k));
+        }
+        for (String f : putIn) {
+            Path kept = KeptJars.usable(checkEngineFolder, f);
+            if (kept != null) p.setProperty(HASH + f, sha256(kept));
+        }
+        if (earlierConfigs) {
+            for (String k : List.of("configs", "added_configs", "configs_pending")) {
+                if (earlier.getProperty(k) != null) p.setProperty(k, earlier.getProperty(k));
+            }
+        }
         if (undo != null) {
             p.setProperty("configs", gameDir.relativize(undo).toString().replace('\\', '/'));
             p.setProperty("added_configs", String.join("|", plan.configs().stream()
@@ -227,12 +271,44 @@ public final class GoBack {
         return locked;
     }
 
+    /** The earlier record's list {@code key} with {@code now} added, each name once. */
+    private static String joined(Properties earlier, String key, List<String> now) {
+        Set<String> all = new LinkedHashSet<>(earlier == null ? List.of() : split(earlier.getProperty(key)));
+        all.addAll(now);
+        return String.join("|", all);
+    }
+
+    /**
+     * Whether {@code plan} would do something the Go back on record doesn't already cover: true without a record.
+     * Right after a Go back in the game the plan still sees what it is undoing (jars the game holds open, configs that
+     * go back at the next start), so Go back is offered again only once something new changed.
+     */
+    public static boolean newSince(Path checkEngineFolder, Plan plan) {
+        if (plan == null || plan.isEmpty()) return false;
+        Properties p = load(checkEngineFolder.resolve(FILE));
+        if (p == null) return true;
+        Set<String> off = new HashSet<>(split(p.getProperty("off")));
+        Set<String> back = new HashSet<>(split(p.getProperty("in")));
+        back.addAll(split(p.getProperty("on")));
+        for (String j : plan.turnOff()) if (!off.contains(j)) return true;
+        for (Restore r : plan.restore()) {
+            if (!back.contains(r.oldJar()) || r.newJar() != null && !off.contains(r.newJar())) return true;
+        }
+        return !plan.configs().isEmpty() && p.getProperty("configs") == null;
+    }
+
+    /** Whether Put it back would switch old versions off again (not only switch mods back on). */
+    public static boolean putBackTurnsOff(Path checkEngineFolder) {
+        Properties p = load(checkEngineFolder.resolve(FILE));
+        return p != null && !(split(p.getProperty("in")).isEmpty() && split(p.getProperty("on")).isEmpty());
+    }
+
     /** Properties written to a temporary file first, then moved over the real one in one step. */
     static void store(Path file, Properties p) throws IOException {
         Files.createDirectories(file.getParent());
         Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         try (Writer out = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: what Go back did (Put it back undoes it)");
+            PropertiesFile.store(p, out, "Check Engine: what Go back did (Put it back undoes it)");
         }
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
@@ -315,7 +391,7 @@ public final class GoBack {
     }
 
     /**
-     * What Put it back would do, in player words ("Turn 3 mods back on, turn off 2 old versions, put back your
+     * What Put it back would do, in player words ("Switch 3 mods back on, switch off the 2 mods Go back brought back, put back your
      * configs"), with when Go back ran ("2026-10-28 16:40"); null when there's nothing to put back.
      */
     public static String undoSummary(Path checkEngineFolder) {
@@ -328,8 +404,9 @@ public final class GoBack {
         List<String> parts = new ArrayList<>();
         int on = split(p.getProperty("off")).size();
         int old = split(p.getProperty("in")).size() + split(p.getProperty("on")).size();
-        if (on > 0) parts.add("turn " + count(on, "mod") + " back on");
-        if (old > 0) parts.add("turn off " + count(old, "old version") + " again");
+        // "switch", like the rest of the game; what Go back put in can be an old version or a removed mod (2026-12-02)
+        if (on > 0) parts.add("switch " + count(on, "mod") + " back on");
+        if (old > 0) parts.add("switch off the " + count(old, "mod") + " Go back brought back");
         if (p.getProperty("configs") != null) parts.add("put back your configs");
         if (parts.isEmpty()) return null;
         String s = String.join(", ", parts);
@@ -346,6 +423,7 @@ public final class GoBack {
         Path file = checkEngineFolder.resolve(FILE);
         Properties p = load(file);
         if (p == null) return List.of();
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
         List<String> out = new ArrayList<>();
         Files.deleteIfExists(checkEngineFolder.resolve(PENDING_FILE));
         List<String> off = names(mods, p.getProperty("off"));
@@ -354,7 +432,12 @@ public final class GoBack {
         List<String> leftIn = new ArrayList<>(), leftOn = new ArrayList<>(), leftOff = new ArrayList<>();
         // The old jars first: an old jar can have the same name as the new one
         for (String f : names(mods, p.getProperty("in"))) {
-            if (!offAgain(mods, checkEngineFolder, f, "Turned off the old " + f, out)) leftIn.add(f);
+            String hash = p.getProperty(HASH + f);
+            boolean done = hash == null
+                    // a record from before 0.26.0: as those versions did it (rename to .disabled)
+                    ? offAgain(mods, checkEngineFolder, f, "Turned off the old " + f, out)
+                    : putAway(mods, checkEngineFolder, f, hash, out);
+            if (!done) leftIn.add(f);
         }
         for (String f : names(mods, p.getProperty("on"))) {
             if (!offAgain(mods, checkEngineFolder, f, "Turned " + f + " off again", out)) leftOn.add(f);
@@ -438,13 +521,56 @@ public final class GoBack {
         }
     }
 
+    /**
+     * An old jar Go back placed goes into Check Engine's kept copies (checkengine/kept-old-versions), so mods/ is
+     * exactly as before Go back. Only when it is still the file Go back placed (same name, same SHA-256): anything
+     * else in mods/ is never touched. Nothing is deleted: when the kept copies already hold the same bytes, the
+     * file in mods/ was just a second copy of them; different bytes under that name: both are kept, and it is said.
+     */
+    private static boolean putAway(Path mods, Path checkEngineFolder, String f, String hash, List<String> out) {
+        Path jar = mods.resolve(f);
+        try {
+            if (!Files.isRegularFile(jar)) return true; // gone already: nothing to move
+            if (!hash.equals(sha256(jar))) return false; // not the file Go back placed any more: never touched
+            Path store = checkEngineFolder.resolve(KEPT_OLD), to = store.resolve(f);
+            Files.createDirectories(store);
+            if (!Files.exists(to)) {
+                Files.move(jar, to);
+                out.add("Moved the old " + f + " to Check Engine's kept copies");
+            } else if (same(to, jar)) {
+                Files.delete(jar); // the kept copies already hold these exact bytes: nothing is lost
+                out.add("Moved the old " + f + " to Check Engine's kept copies");
+            } else {
+                Path both = store.resolve(f + ".go-back-1");
+                for (int i = 2; Files.exists(both); i++) both = store.resolve(f + ".go-back-" + i);
+                Files.move(jar, both);
+                out.add("Moved the old " + f + " to Check Engine's kept copies as " + both.getFileName()
+                        + ": a different file of that name was already there, both are kept");
+            }
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    static String sha256(Path file) throws IOException {
+        try (var in = Files.newInputStream(file)) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) md.update(buf, 0, n);
+            return java.util.HexFormat.of().formatHex(md.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+    }
+
     /** Whether {@code jar} is the kept jar of that name (a link to it, or the same bytes). */
     private static boolean keptCopy(Path checkEngineFolder, String f, Path jar) throws IOException {
         Path kept = KeptJars.usable(checkEngineFolder, f);
         return kept != null && same(kept, jar);
     }
 
-    private static boolean same(Path a, Path b) throws IOException {
+    static boolean same(Path a, Path b) throws IOException {
         return Files.isSameFile(a, b) || Files.size(a) == Files.size(b) && Files.mismatch(a, b) == -1;
     }
 

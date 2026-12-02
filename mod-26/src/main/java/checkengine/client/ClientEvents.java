@@ -21,6 +21,8 @@ import net.neoforged.neoforge.client.gui.ModMismatchDisconnectedScreen;
 public final class ClientEvents {
     /** True once the player closed the warning screen (or there was nothing to show). */
     static boolean done;
+    /** True once this launch's screens were worked out (the title can open again behind them). */
+    private static boolean chainBuilt;
     private static boolean memoryRecorded;
     private static boolean crashShown;
     private static boolean crashSeen;
@@ -91,6 +93,11 @@ public final class ClientEvents {
             event.setNewScreen(event.getCurrentScreen());
             return;
         }
+        // Work the screens out once per launch, like 1.21.1 and Forge (2026-12-02): when the last of ours (the backup or
+        // worlds screen) opens the title, running again showed WARNINGS with the "went back" warning the backup screen had
+        // already shown.
+        if (chainBuilt) return;
+        chainBuilt = true;
         Report report = BootCheck.get();
         fixedToast(report);
         // Quiet mode: the pack maker can hide warnings players don't need
@@ -105,13 +112,7 @@ public final class ClientEvents {
         if (!findings.isEmpty() && BootCheck.on(checkengine.core.scan.Modules.Part.IGNITION)) next = new BootWarningScreen(title, findings);
         // Mechanic first: if the last game crashed, that's what the player wants to know about (shown once).
         LastCrash crash = BootCheck.crashToShow();
-        // After a pack update, once: what's new, updated and gone (Mechanic comes first if the last game crashed).
-        // Not for a player who only wants to hear from Check Engine when something breaks.
-        if (crash == null && report != null && !checkengine.core.scan.Quiet.onlyWhenItBreaks(BootCheck.outputFolder())) {
-            Screen updated = BootCheck.on(checkengine.core.scan.Modules.Part.PIT_CREW) ? PackUpdatedScreen.of(next, report.changes()) : null;
-            if (updated != null) next = updated;
-        }
-        // A world still uses a mod that's gone: say what it loses before it's opened (in front of the update notes).
+        // A world still uses a mod that's gone: say what it loses before it's opened.
         if (crash == null && report != null) {
             Screen worlds = BootCheck.on(checkengine.core.scan.Modules.Part.SCRAPYARD)
                     ? SafeRemoveScreen.of(next, BootCheck.worldsUsingRemovedMods(), report.changes()) : null;
@@ -121,6 +122,13 @@ public final class ClientEvents {
         if (crash == null && report != null) {
             Screen down = BootCheck.on(checkengine.core.scan.Modules.Part.SCRAPYARD) ? DowngradeScreen.of(next, report.changes()) : null;
             if (down != null) next = down;
+        }
+        // After a pack update, once: what's new, updated and gone. Shown FIRST, before the backup and worlds screens (
+        // 2026-12-01): those can quit the game, and the player should know what changed before deciding.
+        // Not for a player who only wants to hear from Check Engine when something breaks.
+        if (crash == null && report != null && !checkengine.core.scan.Quiet.onlyWhenItBreaks(BootCheck.outputFolder())) {
+            Screen updated = BootCheck.on(checkengine.core.scan.Modules.Part.PIT_CREW) ? PackUpdatedScreen.of(next, report.changes()) : null;
+            if (updated != null) next = updated;
         }
         // A kick (Invalid player data) last session that the kick screen didn't explain
         if (crash == null) {
@@ -150,10 +158,13 @@ public final class ClientEvents {
                     BootCheck.crashToShow() != null && !crashSeen);
             explainJoinKick(event);
             // Another mod (FancyMenu...) put the title screen over our backup screen before it was answered: back on top
-            if (event.getScreen() instanceof TitleScreen && DowngradeScreen.showing != null
-                    && Minecraft.getInstance().screen != DowngradeScreen.showing && downgradeReopens++ < 3) {
-                Screen ours = DowngradeScreen.showing;
-                CheckEngine.LOGGER.info("Check Engine: the title screen covered the backup screen, opening it again");
+            // (the one in front: the update screen, then the backup screen, then the worlds screen; each is null once answered)
+            Screen front = PackUpdatedScreen.showing != null ? PackUpdatedScreen.showing
+                    : DowngradeScreen.showing != null ? DowngradeScreen.showing : SafeRemoveScreen.showing;
+            if (event.getScreen() instanceof TitleScreen && front != null
+                    && Minecraft.getInstance().screen != front && downgradeReopens++ < 3) {
+                Screen ours = front;
+                CheckEngine.LOGGER.info("Check Engine: the title screen covered its startup screen, opening it again");
                 Minecraft.getInstance().execute(() -> Minecraft.getInstance().setScreen(ours));
                 return;
             }
@@ -207,11 +218,28 @@ public final class ClientEvents {
             if (toast != null) {
                 crashSeen = true; // the backup check on the title screen mustn't show it again
                 CheckEngine.LOGGER.info("{}: {}", toast[0], toast[1]);
-                Minecraft.getInstance().execute(() -> Minecraft.getInstance().getToastManager().addToast(new CeToast(toast[1])));
-                return next;
+                Minecraft.getInstance().execute(() -> Minecraft.getInstance().getToastManager().addToast(CeToast.fixed(toast[1])));
+                return afterCrash(next, report);
             }
         }
-        return new CrashDoctorScreen(next, report == null ? crash : crash.withChanges(report.changes()));
+        return new CrashDoctorScreen(() -> afterCrash(next, report), report == null ? crash : crash.withChanges(report.changes()));
+    }
+
+    /**
+     * What waits behind Crash Help: the backup screen, then the worlds screen, then {@code next} (2026-12-01; the
+     * update screen stays skipped). Worked out when the player leaves Crash Help, so a Go back, Put it back or Rescue
+     * world done there never leaves a screen that is no longer true: those change the mods, and the next start checks again.
+     */
+    private static Screen afterCrash(Screen next, Report report) {
+        if (report == null || !BootCheck.on(checkengine.core.scan.Modules.Part.SCRAPYARD)) return next;
+        java.nio.file.Path ce = BootCheck.outputFolder(), game = ce.getParent();
+        long started = ProcessHandle.current().info().startInstant().map(java.time.Instant::toEpochMilli).orElse(0L);
+        Screen worlds = SafeRemoveScreen.of(next, checkengine.core.world.AfterCrash.worlds(game, ce, started, report.changes(),
+                BootCheck.worldsUsingRemovedMods()), report.changes());
+        if (worlds != null) next = worlds;
+        checkengine.core.scan.Changes down = checkengine.core.world.AfterCrash.downgrades(game, ce, started, report.changes());
+        Screen backup = down == null ? null : DowngradeScreen.of(next, down);
+        return backup != null ? backup : next;
     }
 
     /** Mods > Check Engine > Config opens the player's warnings switch. Called on the player's side only. */
@@ -241,10 +269,10 @@ public final class ClientEvents {
         if (!fixed.isEmpty()) CheckEngine.LOGGER.info("Check Engine: fixed since last launch: {}", fixed);
         if (checkengine.core.scan.Quiet.onlyWhenItBreaks(BootCheck.outputFolder())) fixed = java.util.List.of();
         // One toast for both, wrapping long text, so nothing is cut off and two toasts don't stack over the logo
-        String[] toast = checkengine.core.scan.StartNotice.of(fixed, slower);
-        if (toast == null) return;
+        java.util.List<checkengine.core.scan.StartNotice.Line> toast = checkengine.core.scan.StartNotice.lines(fixed, slower);
+        if (toast.isEmpty()) return;
         Minecraft.getInstance().execute(() -> Minecraft.getInstance().getToastManager().addToast(
-                new CeToast(toast[1])));
+                new CeToast(toast)));
     }
 
     /** Draws the Pit Stop button's lamp, start time and "!" over the plain button. */

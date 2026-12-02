@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -75,7 +76,7 @@ public final class ConfigCheckpoint {
         p.setProperty("#saved", LocalDateTime.now().withNano(0).toString());
         Files.createDirectories(store);
         try (Writer out = Files.newBufferedWriter(store.resolve(INDEX), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: config files of the last launch that worked (copies in files/)");
+            PropertiesFile.store(p, out, "Check Engine: config files of the last launch that worked (copies in files/)");
         }
     }
 
@@ -124,7 +125,7 @@ public final class ConfigCheckpoint {
         p.putAll(index);
         p.setProperty("#saved", LocalDateTime.now().withNano(0).toString());
         try (Writer out = Files.newBufferedWriter(store.resolve(INDEX), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: config files of the last launch that worked (copies in files/)");
+            PropertiesFile.store(p, out, "Check Engine: config files of the last launch that worked (copies in files/)");
         }
     }
 
@@ -245,7 +246,18 @@ public final class ConfigCheckpoint {
     static boolean sameButComments(Path a, Path b) {
         if (!Files.isRegularFile(b)) return false;
         try {
-            if (withoutComments(a).equals(withoutComments(b))) return true;
+            List<String> la = withoutComments(a), lb = withoutComments(b);
+            if (la.equals(lb)) return true;
+            // The same lines in another order: a mod wrote its own file back (FTB Chunks reorders its list on every
+            // start). Not for scripts, where the order of the lines is the program, and not for JSON: its keys are
+            // compared below, and the order of its lists can matter.
+            if (!a.getFileName().toString().toLowerCase(Locale.ROOT).matches(".*\\.(js|ts|zs|mcfunction|json|json5)$")
+                    && la.size() == lb.size()) {
+                List<String> sa = new ArrayList<>(la), sb = new ArrayList<>(lb);
+                java.util.Collections.sort(sa);
+                java.util.Collections.sort(sb);
+                if (sa.equals(sb)) return true;
+            }
             // Some mods write their JSON back with the same settings in another order: nothing changed
             return a.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json") && Canonical.same(
                     Files.readString(a, StandardCharsets.UTF_8), Files.readString(b, StandardCharsets.UTF_8));

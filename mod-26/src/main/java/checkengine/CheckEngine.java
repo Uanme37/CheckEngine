@@ -11,7 +11,6 @@ import net.minecraft.network.chat.HoverEvent;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -33,8 +32,8 @@ public final class CheckEngine {
     public CheckEngine(IEventBus modEventBus, ModContainer modContainer) {
         StartupTimer.install(modEventBus);
         BootCheck.start();
-        LoadingClues.add();
-        modEventBus.addListener((FMLLoadCompleteEvent e) -> LoadingClues.remove());
+        // No warnings in NeoForge's own loading issue list (2026-12-01): it is a plain list other threads read
+        // while mods load, and a write from here can leave an empty slot that crashes the loader's error check.
         NeoForge.EVENT_BUS.addListener(CheckEngine::registerCommands);
         // Mods > Check Engine > Config: the player's warnings switch
         if (net.neoforged.fml.loading.FMLEnvironment.getDist().isClient()) {
@@ -87,7 +86,7 @@ public final class CheckEngine {
                     + "logins were removed from the copy. Nothing was sent anywhere."), false);
             return 1;
         } catch (java.io.IOException e) {
-            source.sendFailure(Component.literal("Check Engine: couldn't make the help file: " + e.getMessage()));
+            source.sendFailure(Component.literal("Check Engine: couldn't make the help file: " + checkengine.core.ui.Problem.say(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "help file", e)));
             return 0;
         }
     }

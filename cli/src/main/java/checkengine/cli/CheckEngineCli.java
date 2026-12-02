@@ -5,6 +5,7 @@ import checkengine.core.crash.CrashDoctor;
 import checkengine.core.crash.CrashTranslator;
 import checkengine.core.scan.Finding;
 import checkengine.core.scan.HelpBundle;
+import checkengine.core.text.Lang;
 import checkengine.core.model.Side;
 import checkengine.core.scan.PackFolder;
 import checkengine.core.scan.PackScanner;
@@ -27,11 +28,11 @@ import java.util.stream.Stream;
 public final class CheckEngineCli {
     private static final String USAGE = """
             Usage: java -jar checkengine-cli.jar scan <pack or mods folder> [options]
-                   java -jar checkengine-cli.jar crash <crash report, or a pack folder for its newest crash>
+                   java -jar checkengine-cli.jar crash <crash report, or a pack folder for its newest crash> [--ids]   (--ids: mod IDs only, no names)
                    java -jar checkengine-cli.jar serverpack <modpack folder> [--out <new folder>] [--zip] [--dry-run]
                    java -jar checkengine-cli.jar compare <modpack folder> <server folder or server pack .zip>
                    java -jar checkengine-cli.jar export <modpack folder>   (one zip with reports and logs, for asking for help)
-                   java -jar checkengine-cli.jar misfire <modpack folder> [stop]   (find the mod behind a crash, round by round)
+                   {findbadmod}
                    java -jar checkengine-cli.jar undo-configs <modpack folder>   (put back the configs of the last launch that worked)
                    java -jar checkengine-cli.jar newmods <modpack folder> [list|off|putback]   (switch off the mods added since it last worked)
                    java -jar checkengine-cli.jar goback <modpack folder> [list|go|go-mods|putback]   (back to when it worked: new mods off, old versions and configs back; go-mods leaves the configs)
@@ -49,7 +50,7 @@ public final class CheckEngineCli {
               --out <file>      also save the report to a text file
 
             Exit code: 0 = no problems, 1 = problems found, 2 = couldn't run.
-            """;
+            """.replace("{findbadmod}", Lang.get("cli.usage.findbadmod"));
 
     public static void main(String[] args) {
         System.exit(run(args));
@@ -64,7 +65,7 @@ public final class CheckEngineCli {
         if (args[0].equals("serverpack")) return serverPack(args);
         if (args[0].equals("compare")) return compare(args);
         if (args[0].equals("export")) return export(args);
-        if (args[0].equals("misfire") || args[0].equals("stripmine")) return StripMineCli.run(args);
+        if (args[0].equals("findbadmod") || args[0].equals("misfire") || args[0].equals("stripmine")) return StripMineCli.run(args);
         if (args[0].equals("undo-configs")) return undoConfigs(args);
         if (args[0].equals("newmods")) return newMods(args);
         if (args[0].equals("goback")) return goBack(args);
@@ -163,7 +164,7 @@ public final class CheckEngineCli {
                     ? pack.modsFolder().getParent() : pack.modsFolder();
             Path zip = HelpBundle.create(root, report);
             System.out.println("Help file saved: " + zip.toAbsolutePath());
-            System.out.println("Drag it into the Discord or GitHub issue where you're asking for help. Names, addresses "
+            System.out.println("Share it wherever you ask for help. Names, addresses "
                     + "and logins were removed from the copy. Nothing was sent anywhere.");
             return 0;
         } catch (IOException e) {
@@ -416,6 +417,9 @@ public final class CheckEngineCli {
 
     /** Explains a crash report. Given a folder, picks the newest report in it (or in its crash-reports folder). */
     static int crash(String[] args) {
+        // --ids: plain mod IDs, as the answers were before names (for scripts that compare answers)
+        boolean ids = List.of(args).contains("--ids");
+        args = java.util.Arrays.stream(args).filter(a -> !a.equals("--ids")).toArray(String[]::new);
         if (args.length != 2) {
             System.err.print(USAGE);
             return 2;
@@ -445,7 +449,7 @@ public final class CheckEngineCli {
                             new String(Files.readAllBytes(log), StandardCharsets.UTF_8));
                     if (fromLog != null) {
                         System.out.println("Log: " + log);
-                        System.out.print(fromLog.toText());
+                        System.out.print(shown(fromLog, target, ids).toText());
                         return 0;
                     }
                 }
@@ -464,7 +468,19 @@ public final class CheckEngineCli {
             CrashTranslator.Explanation e = CrashTranslator.withLog(CrashTranslator.translate(text),
                     gameDir == null ? null : checkengine.core.crash.GameLog.forCrash(gameDir, file));
             System.out.println("Crash report: " + file);
-            System.out.print(e.toText());
+            System.out.print(shown(e, gameDir, ids).toText());
+            // A library that wasn't ready: the crash names one caller at most, the modpack's own mods say who needs it.
+            if (gameDir != null && !e.findings().isEmpty() && checkengine.core.crash.NotReady.library(e.findings().get(0)) != null
+                    && Files.isDirectory(gameDir.resolve("mods"))) {
+                try {
+                    PackFolder pack = PackFolder.locate(gameDir, Side.CLIENT);
+                    String needing = checkengine.core.crash.NotReady.line(e.findings().get(0),
+                            PackScanner.scan(pack.modsFolder(), pack.options()));
+                    if (needing != null) System.out.println(needing);
+                } catch (IOException | RuntimeException ignored) {
+                    // the answer above still stands
+                }
+            }
             // A knock-on crash right after another crash: the earlier one is usually the real problem.
             boolean knockOn = e.findings().stream().anyMatch(f -> f.code().equals("knock-on-crash"));
             if (knockOn && !others.isEmpty()) {
@@ -473,7 +489,8 @@ public final class CheckEngineCli {
                 if (gap >= 0 && gap < 10 * 60 * 1000) {
                     System.out.println("The crash just before it (" + before.getFileName()
                             + ") is probably the real cause:\n");
-                    System.out.print(CrashTranslator.translate(Files.readString(before, StandardCharsets.UTF_8)).toText());
+                    System.out.print(shown(CrashTranslator.translate(Files.readString(before, StandardCharsets.UTF_8)),
+                            gameDir, ids).toText());
                 }
             }
             if (!others.isEmpty() && e.exception() != null) {
@@ -492,6 +509,24 @@ public final class CheckEngineCli {
             System.err.println(CheckEngineCore.NAME + " couldn't read " + args[1] + ": " + e.getMessage());
             return 2;
         }
+    }
+
+    /**
+     * A crash answer as printed: "Name (id)" for the mods it names, names from the modpack's mods folder when there is
+     * one (the built-in libraries list otherwise). With --ids, the answer as it is.
+     */
+    private static CrashTranslator.Explanation shown(CrashTranslator.Explanation e, Path gameDir, boolean ids) {
+        if (ids) return e;
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.NONE;
+        if (gameDir != null && Files.isDirectory(gameDir.resolve("mods"))) {
+            try {
+                PackFolder pack = PackFolder.locate(gameDir, Side.CLIENT);
+                names = checkengine.core.scan.ModNames.of(PackScanner.scan(pack.modsFolder(), pack.options()));
+            } catch (IOException | RuntimeException ignored) {
+                // the built-in list still names missing libraries
+            }
+        }
+        return e.named(names);
     }
 
     /** Copies a pack minus its client-only mods into a new folder (and optionally a zip) for a server host. */

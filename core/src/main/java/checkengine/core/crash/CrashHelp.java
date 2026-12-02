@@ -45,14 +45,15 @@ public final class CrashHelp {
         }
         while (changes.size() > MAX_CHANGES) changes.remove(changes.size() - 1);
         int cut = 0;
-        String text = build(crash, report, saved, keys, changes, cut, player);
+        Path game = gameDir(crash, checkEngineFolder);
+        String text = build(crash, report, saved, keys, changes, cut, player, game);
         // Too long for one message: fewer changes first, then shorter lines, then fewer key lines.
         while (text.length() > MAX_CHARS) {
             if (!changes.isEmpty()) changes.remove(changes.size() - 1);
             else if (cut < 3) cut++;
             else if (keys.size() > 1) keys.remove(keys.size() - 1);
             else return text.substring(0, MAX_CHARS - SIGNATURE.length() - 6) + "...\n" + SIGNATURE;
-            text = build(crash, report, saved, keys, changes, cut, player);
+            text = build(crash, report, saved, keys, changes, cut, player, game);
         }
         return text;
     }
@@ -71,27 +72,56 @@ public final class CrashHelp {
         sb.append('\n');
         for (String l : lines) sb.append(l).append('\n');
         String versions = versions(report, saved);
-        String end = (versions.isEmpty() ? "" : versions + "\n") + SIGNATURE;
-        String text = blank(sb.toString(), player);
+        Path game = checkEngineFolder == null ? null : checkEngineFolder.toAbsolutePath().getParent();
+        String end = (versions.isEmpty() ? "" : versions + "\n") + modpackLine(game) + SIGNATURE;
+        String text = blank(sb.toString(), player, game);
         int room = MAX_CHARS - end.length() - 4;
         return (text.length() > room ? text.substring(0, room) + "...\n" : text) + end;
     }
 
+    /** The game folder: next to checkengine/ when that is known, else from where the crash file lies. */
+    private static Path gameDir(LastCrash crash, Path checkEngineFolder) {
+        if (checkEngineFolder != null) return checkEngineFolder.toAbsolutePath().getParent();
+        Path file = crash.file() == null ? null : crash.file().toAbsolutePath();
+        Path dir = file == null ? null : file.getParent();
+        // crash-reports/crash-....txt is one folder down; an hs_err file lies in the game folder itself
+        return dir == null ? null : "crash-reports".equals(String.valueOf(dir.getFileName())) ? dir.getParent() : dir;
+    }
+
+    /** "Modpack: Demo Realms 2.3" and a line break, from the modpack's own info file; empty when it has none. */
+    private static String modpackLine(Path gameDir) {
+        String line = checkengine.core.scan.ModpackId.line(gameDir);
+        return line == null ? "" : line + "\n";
+    }
+
     private static String build(LastCrash crash, Report report, PackSnapshot saved, List<String> keys, List<String> changes, int cut,
-                                String player) {
+                                String player, Path game) {
         int lineMax = cut == 0 ? 100_000 : 160 - cut * 40;
         StringBuilder sb = new StringBuilder();
+        // "Name (id)" for the mods the answer names, so a helper can search either one
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(report);
+        checkengine.core.scan.Finding main = names.help(crash.main(), crash.blamed());
         sb.append("**Minecraft crashed** (").append(crash.when()).append(")");
         if (crash.beforeInstall()) sb.append(", before Check Engine was installed");
         sb.append('\n');
         if (crash.sure() || crash.lead()) {
             // A lead says how sure it is: "**Cause (likely):**", the same word the screen and the CLI use.
-            sb.append(crash.sure() ? "**Cause:** " : "**Cause (" + crash.confidence().word().toLowerCase(java.util.Locale.ROOT)
-                    + "):** ").append(crash.main().title()).append('\n');
-            if (crash.main().fix() != null) sb.append("**Fix:** ").append(shorten(CrashTranslator.withoutSearchHint(crash.main().fix()), lineMax * 2)).append('\n');
+            // There is no "Likely: X" line here, so a sentence's own "(likely X)" moves into the lead instead of
+            // trailing it (2026-12-01): "**Cause (likely omegaconfig):** Architectury API is installed, but ..."
+            String title = main.title();
+            String lead = crash.confidence().word().toLowerCase(java.util.Locale.ROOT);
+            String tail = " (" + lead + " ";
+            int at = title.lastIndexOf(tail);
+            if (!crash.sure() && at > 0 && title.endsWith(")")) {
+                lead = lead + " " + title.substring(at + tail.length(), title.length() - 1);
+                title = title.substring(0, at);
+            }
+            sb.append(crash.sure() ? "**Cause:** " : "**Cause (" + lead + "):** ").append(title).append('\n');
+            if (main.fix() != null) sb.append("**Fix:** ").append(shorten(CrashTranslator.withoutSearchHint(main.fix()), lineMax * 2)).append('\n');
         } else {
             sb.append("**Cause:** not sure");
-            if (crash.culprit() != null) sb.append(" (it happened inside ").append(crash.culprit()).append(')');
+            if (crash.culprit() != null) sb.append(" (it happened inside ")
+                    .append(names.text(crash.culprit(), List.of(crash.culprit()), true)).append(')');
             sb.append('\n');
         }
         if (!keys.isEmpty()) {
@@ -107,7 +137,7 @@ public final class CrashHelp {
         }
         // Versions go on after the blanking: "Java 21.0.8.1" isn't an IP address
         String versions = versions(report, saved);
-        return blank(sb.toString(), player) + (versions.isEmpty() ? "" : versions + "\n") + SIGNATURE;
+        return blank(sb.toString(), player, game) + (versions.isEmpty() ? "" : versions + "\n") + modpackLine(game) + SIGNATURE;
     }
 
     /** "Minecraft 1.21.1 | NeoForge 21.1.209 | Java 21.0.8 | 312 mods" */
@@ -128,9 +158,9 @@ public final class CrashHelp {
         return String.join(" | ", parts);
     }
 
-    private static String blank(String text, String player) {
-        // The same blanking as the help file: the given name and any name the crash lines write, on every line.
-        return new HelpBundle.Redactor(System.getProperty("user.home"), player).apply(text);
+    private static String blank(String text, String player, Path game) {
+        // The same blanking as the help file and the log copies: one shared piece of code.
+        return HelpBundle.Redactor.forGame(game, player).apply(text);
     }
 
     private static String shorten(String s, int max) {

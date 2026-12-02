@@ -10,8 +10,60 @@ package checkengine.core.scan;
  * @param slower the last start was clearly slower than usual
  * @param alert  something to look at
  * @param broken that something is a crash or a problem that stops the game (the lamp goes red)
+ * @param warnings warnings showing this launch that the player hasn't hidden
+ * @param problems problems that stop the game that the player hasn't hidden
  */
-public record TitleButtonState(String time, boolean slower, boolean alert, boolean broken) {
+public record TitleButtonState(String time, boolean slower, boolean alert, boolean broken, int warnings, int problems) {
+    /** The one lamp of Check Engine: on the title screen button and in the header of MODPACK HEALTH. */
+    public enum Lamp { GREEN, AMBER, RED }
+
+    /**
+     * Red when a crash or a problem waits, amber when warnings are open (not hidden) or the last start was clearly
+     * slower, green otherwise. The title screen button and MODPACK HEALTH both ask here, so they cannot disagree, with
+     * one exception: with "Only show problems" on, MODPACK HEALTH still shows open warnings ({@link #forHealth}).
+     *
+     * @param crashedSinceItWorked a crash since the modpack last worked: red until a launch works again
+     */
+    public Lamp lamp(boolean crashedSinceItWorked) {
+        return broken || crashedSinceItWorked ? Lamp.RED : slower || alert ? Lamp.AMBER : Lamp.GREEN;
+    }
+
+    /**
+     * Whether the button shows "!": something to look at, or a crash since the modpack last worked. A crash is never
+     * calm, also with "Only show problems" on (2026-12-01: red with "!", same rule as the lamp).
+     */
+    public boolean showsAlert(boolean crashedSinceItWorked) {
+        return alert || crashedSinceItWorked;
+    }
+
+    /**
+     * MODPACK HEALTH's own state: the one exception to the shared lamp rule (2026-12-01). "Only show problems"
+     * keeps the title screen button calm, but MODPACK HEALTH is opened on purpose and its Warnings tab lists them:
+     * open warnings (still there, not hidden with Don't show again) make its header amber with their count, whatever
+     * that setting says. Red still wins.
+     *
+     * @param openWarnings warnings still there and not hidden
+     */
+    public TitleButtonState forHealth(int openWarnings) {
+        if (openWarnings <= warnings) return this;
+        return new TitleButtonState(time, slower, true, broken, openWarnings, problems);
+    }
+
+    /** What the line under MODPACK HEALTH's title is about: always the reason for the lamp's colour. */
+    public enum Says { CRASHED, PROBLEMS, SLOWER, WARNINGS, FINE }
+
+    /**
+     * The reason for {@link #lamp}, most serious first. A slower start is said as such ("Started slower than usual"),
+     * also when warnings are open too: the header never says "Started fine" under an amber or red lamp.
+     */
+    public Says says(boolean crashedSinceItWorked) {
+        if (crashedSinceItWorked) return Says.CRASHED;
+        if (problems > 0) return Says.PROBLEMS;
+        if (broken) return Says.CRASHED; // a crash whose explanation hasn't been opened yet
+        if (slower) return Says.SLOWER;
+        return alert && warnings > 0 ? Says.WARNINGS : Says.FINE;
+    }
+
     /**
      * @param lastMs          the last start, or -1 when not measured
      * @param slower          {@link LaunchHistory#slower} found a slowdown
@@ -23,7 +75,8 @@ public record TitleButtonState(String time, boolean slower, boolean alert, boole
     public static TitleButtonState of(long lastMs, boolean slower, int unseenWarnings, int unseenProblems,
                                       boolean crashUnseen, boolean onlyWhenBreaks) {
         boolean alert = crashUnseen || unseenProblems > 0 || (!onlyWhenBreaks && unseenWarnings > 0);
-        return new TitleButtonState(lastMs < 0 ? "" : clock(lastMs), slower, alert, crashUnseen || unseenProblems > 0);
+        return new TitleButtonState(lastMs < 0 ? "" : clock(lastMs), slower, alert, crashUnseen || unseenProblems > 0,
+                onlyWhenBreaks ? 0 : unseenWarnings, unseenProblems);
     }
 
     /** 161_000 -> "2:41", 3_725_000 -> "1:02:05". */

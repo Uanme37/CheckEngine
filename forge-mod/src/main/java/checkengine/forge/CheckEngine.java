@@ -81,7 +81,7 @@ public final class CheckEngine {
                     + "logins were removed from the copy. Nothing was sent anywhere."), false);
             return 1;
         } catch (java.io.IOException e) {
-            source.sendFailure(Component.literal("Check Engine: couldn't make the help file: " + e.getMessage()));
+            source.sendFailure(Component.literal("Check Engine: couldn't make the help file: " + checkengine.core.ui.Problem.say(net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "help file", e)));
             return 0;
         }
     }

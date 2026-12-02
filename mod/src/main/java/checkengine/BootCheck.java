@@ -1,5 +1,6 @@
 package checkengine;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.crash.CrashDoctor;
 import checkengine.core.crash.CrashDoctor.LastCrash;
 import checkengine.core.model.Side;
@@ -84,8 +85,8 @@ public final class BootCheck {
         lastCrash = CrashDoctor.checkAndStartSession(FMLPaths.GAMEDIR.get(), outputFolder());
         if (lastCrash != null) {
             Finding f = lastCrash.main();
-            CheckEngine.LOGGER.warn("Check Engine: the last game crashed ({}): {}. Fix: {}", lastCrash.when(), f.title(),
-                    f.fix());
+            CheckEngine.LOGGER.warn("Check Engine: the last game crashed ({}): {} (how sure: {}). Fix: {}", lastCrash.when(),
+                    f.title(), lastCrash.confidence().word(), f.fix());
         }
         // The early plugin already started the scan before mods loaded; dev runs don't have it, so scan here.
         CompletableFuture<Report> early = EarlyHandoff.scan();
@@ -250,7 +251,7 @@ public final class BootCheck {
             Files.createDirectories(outputFolder());
             try (var out = Files.newBufferedWriter(outputFolder().resolve(RamAdvisor.MEASURED_FILE),
                     StandardCharsets.UTF_8)) {
-                p.store(out, "Check Engine: memory used right after loading");
+                PropertiesFile.store(p, out, "Check Engine: memory used right after loading");
             }
             CheckEngine.LOGGER.info("Check Engine: using {} MB of {} MB after loading", used, max);
         } catch (IOException | RuntimeException e) {

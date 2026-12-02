@@ -57,7 +57,7 @@ public final class BadPairs {
                 return p.fixedByName().stream().allMatch(name::contains);
             })) continue;
             out.add(new Finding(p.severity(), CODE, p.title(), p.why(), p.fix(),
-                    List.of(installed.get(a).jar(), installed.get(b).jar())));
+                    List.of(installed.get(a).jar(), installed.get(b).jar())).about(a + "+" + b));
         }
         return out;
     }

@@ -52,6 +52,16 @@ class GoBackTest {
         assertEquals(GoodLaunch.Result.WORKED, GoodLaunch.settle(game, ce()));
     }
 
+    /** Sets the title-screen time stored inside a saved snapshot (the one clock, 2026-12-01); the file's date stays. */
+    static void storedTime(Path snapshot, long millis) throws Exception {
+        String text = Files.readString(snapshot);
+        String now = text.replaceFirst("(?m)^started=[0-9]+", "started=" + millis);
+        if (now.equals(text) && !text.contains("started=" + millis)) throw new AssertionError("no stored time in " + snapshot);
+        java.nio.file.attribute.FileTime date = Files.getLastModifiedTime(snapshot);
+        Files.writeString(snapshot, now);
+        Files.setLastModifiedTime(snapshot, date);
+    }
+
     /** The game closed normally after the title screen (the shutdown hook ran). */
     private void closed() throws Exception {
         long saved = Files.getLastModifiedTime(GoodLaunch.pending(ce()).resolve(PackSnapshot.FILE)).toMillis();
@@ -104,6 +114,18 @@ class GoBackTest {
     }
 
     @Test
+    void changingOnlyTheSavedFilesDateDoesNotChangeWhetherItWorked() throws Exception {
+        // 2026-12-01: one clock, the time stored inside the file. A date that would have said 'killed' (after the
+        // normal close) changes nothing while the stored time is untouched.
+        goodLaunch();
+        GoodLaunch.save(game, ce(), WORKED);
+        closed();
+        long session = Long.parseLong(Files.readString(ce().resolve(GoodLaunch.SESSION_END)).strip());
+        Files.setLastModifiedTime(GoodLaunch.pending(ce()).resolve(PackSnapshot.FILE), FileTime.fromMillis(session + 60_000));
+        assertEquals(GoodLaunch.Result.WORKED, GoodLaunch.settle(game, ce()));
+    }
+
+    @Test
     void aKilledSessionDoesNotCount() throws Exception {
         goodLaunch();
         // Create updated (the launcher deletes the old jar), the title screen shows, then the game is killed:
@@ -114,12 +136,12 @@ class GoBackTest {
                 "create", new PackSnapshot.Entry("Create", "6.0.4", "create-6.0.4.jar")));
         GoodLaunch.save(game, ce(), updated);
         long session = Long.parseLong(Files.readString(ce().resolve(GoodLaunch.SESSION_END)).strip());
-        Files.setLastModifiedTime(GoodLaunch.pending(ce()).resolve(PackSnapshot.FILE), FileTime.fromMillis(session + 60_000));
+        storedTime(GoodLaunch.pending(ce()).resolve(PackSnapshot.FILE), session + 60_000);
         assertEquals(GoodLaunch.Result.UNFINISHED, GoodLaunch.settle(game, ce()));
         assertEquals("6.0.3", PackSnapshot.load(ce()).mods().get("create").version(), "the last one that worked");
         assertTrue(Files.exists(ce().resolve(GoodLaunch.UNFINISHED)));
         assertNotNull(KeptJars.usable(ce(), "create-6.0.3.jar"), "its kept jars stay");
-        assertTrue(GoBack.plan(game, ce()).lines().contains("Put back the old Create (create-6.0.3.jar)"),
+        assertTrue(GoBack.plan(game, ce()).lines().contains("Switch Create back to the version that worked (create-6.0.3.jar)"),
                 "Go back still offers the old Create");
         assertEquals(GoodLaunch.Result.NOTHING, GoodLaunch.settle(game, ce()), "settled once");
     }
@@ -170,9 +192,9 @@ class GoBackTest {
         assertTrue(plan.restore().contains(new GoBack.Restore("Create", "create-6.0.3.jar", "create-6.0.4.jar")));
         assertTrue(plan.restore().contains(new GoBack.Restore("Gone Mod", "gone-2.0.jar", null)));
         assertEquals(1, plan.configs().size());
-        assertEquals("Turn off 1 new mod, put back the old version of 1 mod, put back 1 removed mod, put back 1 config "
+        assertEquals("Turn off 1 new mod, switch 1 mod back to the version that worked, put back 1 removed mod, put back 1 config "
                 + "file", plan.summary());
-        assertTrue(plan.lines().contains("Put back the old Create (create-6.0.3.jar)"), plan.lines().toString());
+        assertTrue(plan.lines().contains("Switch Create back to the version that worked (create-6.0.3.jar)"), plan.lines().toString());
 
         assertTrue(GoBack.apply(game, ce(), plan).isEmpty());
         Path mods = mods();
@@ -184,14 +206,18 @@ class GoBackTest {
         assertTrue(GoBack.plan(game, ce()).isEmpty(), "back to when it worked");
         assertTrue(GoBack.done(ce()));
         String undo = GoBack.undoSummary(ce());
-        assertTrue(undo.startsWith("Turn 2 mods back on, turn off 2 old versions again, put back your configs (Go back "
+        assertTrue(undo.startsWith("Switch 2 mods back on, switch off the 2 mods Go back brought back, put back your configs (Go back "
                 + "ran "), undo);
 
         assertFalse(GoBack.putBack(game, ce()).isEmpty());
         assertTrue(Files.exists(mods.resolve("create-6.0.4.jar")));
-        assertTrue(Files.exists(mods.resolve("create-6.0.3.jar.disabled")));
+        // the old versions Go back placed go to Check Engine's kept copies, not .disabled in mods/ (2026-12-01)
+        assertFalse(Files.exists(mods.resolve("create-6.0.3.jar")));
+        assertFalse(Files.exists(mods.resolve("create-6.0.3.jar.disabled")));
+        assertTrue(Files.exists(ce().resolve(GoBack.KEPT_OLD).resolve("create-6.0.3.jar")));
         assertTrue(Files.exists(mods.resolve("shiny-1.0.jar")));
-        assertTrue(Files.exists(mods.resolve("gone-2.0.jar.disabled")));
+        assertFalse(Files.exists(mods.resolve("gone-2.0.jar.disabled")));
+        assertTrue(Files.exists(ce().resolve(GoBack.KEPT_OLD).resolve("gone-2.0.jar")));
         assertEquals("speed = 999\n", Files.readString(game.resolve("config/create-common.toml")));
         assertFalse(GoBack.done(ce()));
         assertNull(GoBack.undoSummary(ce()));
@@ -368,7 +394,7 @@ class GoBackTest {
         // Next session: title screen saves, then a mod (or the player, in game) changes its settings
         long title = System.currentTimeMillis() - 60_000;
         GoodLaunch.save(game, ce(), WORKED);
-        Files.setLastModifiedTime(GoodLaunch.pending(ce()).resolve(PackSnapshot.FILE), FileTime.fromMillis(title));
+        storedTime(GoodLaunch.pending(ce()).resolve(PackSnapshot.FILE), title);
         Path map = Files.writeString(game.resolve("config/xaero-map.cfg"), "ignored_update = 191\n");
         Path speed = game.resolve("config/create-common.toml");
         Files.writeString(speed, "speed = 2\n");
@@ -408,5 +434,135 @@ class GoBackTest {
         assertTrue(GoBack.plan(game, ce()).configs().isEmpty());
         Files.writeString(game.resolve("config/oculus.properties"), "#Wed Oct 28 17:58:00 UTC 2026\nshaders=on\n");
         assertEquals(1, GoBack.plan(game, ce()).configs().size());
+    }
+
+    @Test
+    void goBackNamesTheModsItTurnsOffNotTheirFiles() throws Exception {
+        goodLaunch();
+        breakIt();
+        GoBack.Plan plan = GoBack.plan(game, ce());
+        assertTrue(plan.lines().contains("Turn off Shiny"), plan.lines().toString());
+        assertTrue(plan.lines().stream().noneMatch(l -> l.contains("shiny-1.0.jar")), plan.lines().toString());
+        assertEquals(List.of("shiny-1.0.jar"), plan.turnOff(), "what is switched off is still the file");
+    }
+
+    /** Every file of the modpack (not Check Engine's own folder), with its bytes. */
+    private Map<String, String> modpack() throws Exception {
+        Map<String, String> out = new java.util.TreeMap<>();
+        try (var files = Files.walk(game)) {
+            for (Path p : files.filter(Files::isRegularFile).toList()) {
+                if (p.startsWith(ce())) continue;
+                out.put(game.relativize(p).toString().replace('\\', '/'), java.util.HexFormat.of().formatHex(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p))));
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void goBackTwiceThenPutItBackLeavesTheModpackExactlyAsBeforeTheFirstGoBack() throws Exception {
+        goodLaunch();
+        breakIt();
+        Map<String, String> before = modpack();
+        GoBack.apply(game, ce(), GoBack.plan(game, ce()));
+        assertTrue(GoBack.plan(game, ce()).isEmpty());
+        // something changes again before Put it back (the player switches the new mod back on), and Go back runs again
+        Files.move(mods().resolve("shiny-1.0.jar.disabled"), mods().resolve("shiny-1.0.jar"));
+        GoBack.Plan again = GoBack.plan(game, ce());
+        assertEquals(List.of("shiny-1.0.jar"), again.turnOff());
+        GoBack.apply(game, ce(), again);
+        assertTrue(Files.exists(mods().resolve("shiny-1.0.jar.disabled")));
+        assertTrue(GoBack.done(ce()));
+
+        GoBack.putBack(game, ce());
+        assertEquals(before, modpack(), "Put it back undoes both Go backs");
+        assertFalse(GoBack.done(ce()), "nothing left to put back");
+    }
+
+    @Test
+    void afterAGoBackGoBackIsOfferedAgainOnlyWhenSomethingNewChanged() throws Exception {
+        goodLaunch();
+        breakIt();
+        GoBack.Plan plan = GoBack.plan(game, ce());
+        assertTrue(GoBack.newSince(ce(), plan), "no Go back yet");
+        GoBack.apply(game, ce(), plan, true, true);
+        // in the game the plan still sees what this Go back undoes (configs go back at the next start): not new
+        assertFalse(GoBack.newSince(ce(), plan));
+        assertFalse(GoBack.newSince(ce(), GoBack.plan(game, ce())));
+        // a mod added since: new
+        TestJars.neoMod("late", "1.0", null).writeTo(mods(), "late-1.0.jar");
+        assertTrue(GoBack.newSince(ce(), GoBack.plan(game, ce())));
+    }
+
+    @Test
+    void putItBackSaysOldVersionsAreRenamedOnlyWhenThereAreAny() throws Exception {
+        goodLaunch();
+        TestJars.neoMod("shiny", "1.0", null).writeTo(mods(), "shiny-1.0.jar");
+        GoBack.apply(game, ce(), GoBack.plan(game, ce()));
+        assertFalse(GoBack.putBackTurnsOff(ce()), "only a new mod went off: nothing old to switch off again");
+        GoBack.putBack(game, ce());
+        breakIt();
+        GoBack.apply(game, ce(), GoBack.plan(game, ce()));
+        assertTrue(GoBack.putBackTurnsOff(ce()), "the old Create goes off again");
+    }
+
+    @Test
+    void aPlayersOwnDisabledFilesInModsSurvivePutItBackUntouched() throws Exception {
+        goodLaunch();
+        breakIt();
+        // the player's own switched-off files, one with the very name of an old version Go back puts in
+        Files.writeString(mods().resolve("notmine-1.0.jar.disabled"), "player's");
+        Files.writeString(mods().resolve("create-6.0.3.jar.disabled"), "player's own copy");
+        Map<String, String> before = modpack();
+        GoBack.apply(game, ce(), GoBack.plan(game, ce()));
+        GoBack.putBack(game, ce());
+        assertEquals(before, modpack(), "both .disabled files as they were, everything else too");
+        assertEquals("player's own copy", Files.readString(mods().resolve("create-6.0.3.jar.disabled")));
+    }
+
+    @Test
+    void putItBackWhenTheKeptCopiesAlreadyHoldThatFile() throws Exception {
+        goodLaunch();
+        breakIt();
+        Path store = Files.createDirectories(ce().resolve(GoBack.KEPT_OLD));
+        // the same bytes already kept (an earlier Put it back): nothing lost, nothing overwritten
+        Files.copy(ce().resolve(KeptJars.FOLDER).resolve("mods").resolve("create-6.0.3.jar"), store.resolve("create-6.0.3.jar"));
+        // different bytes under the old Gone Mod's name: both kept, and said
+        Files.writeString(store.resolve("gone-2.0.jar"), "something else");
+        Map<String, String> before = modpack();
+        GoBack.apply(game, ce(), GoBack.plan(game, ce()));
+        List<String> said = GoBack.putBack(game, ce());
+        assertEquals(before, modpack(), "mods and configs exactly as before Go back");
+        assertTrue(GoBack.same(store.resolve("create-6.0.3.jar"), ce().resolve(KeptJars.FOLDER).resolve("mods").resolve("create-6.0.3.jar")));
+        assertEquals("something else", Files.readString(store.resolve("gone-2.0.jar")), "never overwritten");
+        assertTrue(Files.exists(store.resolve("gone-2.0.jar.go-back-1")), "the old Gone Mod is kept beside it");
+        assertTrue(said.stream().anyMatch(s -> s.contains("gone-2.0.jar.go-back-1") && s.contains("both are kept")), said.toString());
+    }
+
+    @Test
+    void anOldJarThatChangedSinceGoBackIsNeverTouched() throws Exception {
+        goodLaunch();
+        breakIt();
+        GoBack.apply(game, ce(), GoBack.plan(game, ce()));
+        // the file Go back placed is replaced by another one of that name
+        Files.delete(mods().resolve("gone-2.0.jar"));
+        Files.writeString(mods().resolve("gone-2.0.jar"), "the player's own");
+        GoBack.putBack(game, ce());
+        assertEquals("the player's own", Files.readString(mods().resolve("gone-2.0.jar")));
+        assertFalse(Files.exists(ce().resolve(GoBack.KEPT_OLD).resolve("gone-2.0.jar")));
+        assertTrue(GoBack.done(ce()), "still on record: Put it back hasn't moved it");
+    }
+
+    @Test
+    void aRecordFromBeforeThisVersionStillRenamesToDisabled() throws Exception {
+        goodLaunch();
+        breakIt();
+        GoBack.apply(game, ce(), GoBack.plan(game, ce()));
+        // 0.25.x wrote no content hashes: Put it back does what those versions did
+        Path rec = ce().resolve(GoBack.FILE);
+        Files.writeString(rec, String.join("\n", Files.readAllLines(rec).stream().filter(l -> !l.startsWith("placed.")).toList()));
+        GoBack.putBack(game, ce());
+        assertTrue(Files.exists(mods().resolve("create-6.0.3.jar.disabled")));
+        assertFalse(Files.exists(ce().resolve(GoBack.KEPT_OLD).resolve("create-6.0.3.jar")));
     }
 }

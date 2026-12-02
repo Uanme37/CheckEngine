@@ -262,7 +262,7 @@ class StripMineTest {
         assertTrue(StripMine.lockedOn(mods(), folder()).isEmpty());
     }
 
-    /** "Quit and fix it": the faulty jar goes off with every mod that needs it, renamed, never deleted. */
+    /** "Quit and fix it": the bad jar goes off with every mod that needs it, renamed, never deleted. */
     @Test
     void fixingSwitchesOffTheModAndWhatNeedsIt() throws Exception {
         pack();

@@ -1,5 +1,6 @@
 package checkengine.core.intercept;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.json.Json;
 import checkengine.core.scan.PackInfo;
 import checkengine.core.scan.RamAdvisor;
@@ -23,13 +24,14 @@ public final class SetupCheck {
     /**
      * One settings window.
      *
+     * @param codeLabel  the line under the title: what the code means, or for memory the two numbers
      * @param key        the setting that turns this warning off ("ignore_memory")
      * @param quitFirst  true when Quit is the main button (the launch will probably fail), false for Continue
      */
     public record Warning(String key, String code, String codeLabel, String headline, String panel, String problem,
                           String detail, String fix, String fixNote, boolean quitFirst) {
         public String toText() {
-            return headline + ": " + problem + " " + detail + " Fix: " + fix + (fixNote == null ? "" : " " + fixNote);
+            return headline + ": " + codeLabel + ". " + problem + " " + detail + " Fix: " + fix + (fixNote == null ? "" : " " + fixNote);
         }
     }
 
@@ -45,8 +47,12 @@ public final class SetupCheck {
     }
 
     /**
-     * Far too little memory for this pack: under 60% of what it needs, and at least 1.5 GB short. What it needs is the
-     * pack author's recommendation in CurseForge, or Check Engine's estimate (measured on the last launch if it can).
+     * Far too little memory for this pack: under 60% of what it needs, and at least 1.5 GB short.
+     *
+     * <p>What it needs: the author's number is the floor (the modpack maker's own setting, else the number the author
+     * gave CurseForge). Check Engine never names a number below it as what the modpack should have. When Check
+     * Engine's own measurement of the last launch is higher, that higher number is used and the page says both, and
+     * which is whose. Without an author's number: the measurement, else an estimate from the mod count.
      */
     static Warning memory(Path gameDir, long maxHeapMb) {
         RamAdvisor.Facts facts = RamAdvisor.facts(gameDir, gameDir.resolve("mods"));
@@ -55,12 +61,10 @@ public final class SetupCheck {
         PackInfo info = PackInfo.load(gameDir);
         long authors = info.recommendedMb() > 0 ? info.recommendedMb() : curseForgeRecommendedMb(gameDir);
         long measuredNeed = facts.measuredMb() > 0 ? RamAdvisor.recommendedMb(facts) : 0;
-        // A real measurement beats CurseForge's old or too-low number (a 290-mod pack "recommending" 4 GB crashed);
-        // the pack maker's own recommended_ram still wins.
-        boolean measuredWins = info.recommendedMb() <= 0 && measuredNeed > authors;
-        long need = measuredWins ? measuredNeed : authors > 0 ? authors : RamAdvisor.recommendedMb(facts);
-        String basis = authors > 0 && !measuredWins ? "" : facts.measuredMb() > 0 ? " (measured on your last launch)"
-                : " for " + facts.modCount() + " mods";
+        // The author's number is the floor. A higher measurement raises it (a 290-mod pack "recommending" 4 GB
+        // crashed), and then the page shows both numbers.
+        boolean measuredHigher = authors > 0 && measuredNeed > authors;
+        long need = authors > 0 ? Math.max(authors, measuredNeed) : RamAdvisor.recommendedMb(facts);
         // Less than 2 GB on top of what loading alone used leaves no room for a world: that's an out-of-memory crash.
         boolean noRoom = facts.measuredMb() > 0 && maxHeapMb < facts.measuredMb() + 2048;
         if (maxHeapMb <= 0) return null;
@@ -69,64 +73,102 @@ public final class SetupCheck {
         // is about 60% of it, so that's what the fix asks for first.
         long pc = facts.systemMb();
         long spare = pc > 0 ? Math.max(maxHeapMb, (pc - 3072) / 1024 * 1024) : Long.MAX_VALUE;
-        long least = Math.min((need * 60 / 100 + 1023) / 1024 * 1024, spare);
+        // ...and never less than what loading used plus room for a world, when that was measured
+        long floor = Math.max(need * 60 / 100, facts.measuredMb() > 0 ? facts.measuredMb() + 2048 : 0);
+        long least = Math.min((floor + 1023) / 1024 * 1024, spare);
         PackInfo pack = PackInfo.load(gameDir);
-        String name = pack.name() != null ? pack.name() : "This modpack";
+        String name = pack.name() != null ? pack.name() : t("the_modpack");
         String headName = pack.headlineName();
-        String fix = least >= need ? "Give it " + gb(need) + "." : "Give it more if your PC can spare it: even about "
-                + gb(least) + " helps, " + gb(need) + " is best.";
+        // "even about 4 GB helps" to a game that already has 4 GB is no help: the smaller number is only named when
+        // it is more than the game has now (and less than the full amount)
+        String fix = least >= need || gb(least).equals(gb(maxHeapMb)) || least <= maxHeapMb
+                ? t("memory.fix", gb(need)) : t("memory.fix.more", gb(least), gb(need));
         long pcGb = Math.round(pc / 1024.0);
         String note = launcherSteps(gameDir, "memory", null) + (pc <= 0 ? "" : spare >= need
-                ? "\nYour PC has " + pcGb + " GB, so " + gb(need) + " is fine."
-                : "\nYour PC has " + pcGb + " GB: give it about " + gb(spare) + " and close other programs while playing.");
-        return new Warning("ignore_memory", "CE-08", "LOW MEMORY",
-                headName != null ? "Low memory for " + headName : "NOT ENOUGH MEMORY",
-                "MEMORY", "The game has " + gb(maxHeapMb) + ". " + name + (authors > 0 ? " recommends " : " needs about ")
-                        + gb(need) + basis + ".",
-                "It can run on less, but with " + facts.modCount() + " mods " + gb(maxHeapMb) + " will probably freeze "
-                        + "or crash.", fix, note, true);
+                ? "\n" + t("memory.pc_fine", pcGb, gb(need))
+                : "\n" + t("memory.pc_short", pcGb, gb(spare)));
+        // under the title: the two real numbers, not "low memory" a second time
+        return new Warning("ignore_memory", "CE-08", t("memory.sub", gb(maxHeapMb), gb(need)),
+                headName != null ? t("memory.title.named", headName) : t("memory.title"), t("memory.panel"),
+                // the two numbers are under the title; this line only says whose number it is
+                measuredHigher ? t("memory.problem.both", name, gb(authors), gb(measuredNeed))
+                        : authors > 0 ? t("memory.problem.recommends", name, gb(authors))
+                        : facts.measuredMb() > 0 ? t("memory.problem.measured") : t("memory.problem.estimate", facts.modCount()),
+                t("memory.detail", facts.modCount(), gb(maxHeapMb)), fix, note, true);
+    }
+
+    /** A sentence of the window, from the text file. */
+    private static String t(String key, Object... args) {
+        return LaunchIntercept.t(key, args);
     }
 
     /**
      * A Java much newer than this Minecraft was made for (5+ versions): most mods are fine, some older ones crash.
-     * Too old a Java never gets this far (the game can't start at all), so that case is Mechanic's.
+     * Too old a Java never gets this far (the game can't start at all), so that case is Crash Help's.
      */
     static Warning java(int running, int expected, Path gameDir) {
         if (expected <= 0 || running < expected + 5) return null;
-        return new Warning("ignore_java", "CE-07", "JAVA VERSION", "JAVA " + running + " MAY BREAK SOME MODS", "JAVA",
-                "This Minecraft is made for Java " + expected + ". This launch uses Java " + running + ".",
-                "Most mods are fine, but some older ones crash on newer Java.",
-                "If it crashes: " + launcherSteps(gameDir, "java", "Java " + expected), null, false);
+        return new Warning("ignore_java", "CE-07", t("label.CE-07"), t("java.title", running), t("java.panel"),
+                t("java.problem", expected, running), t("java.detail"),
+                t("java.fix", launcherSteps(gameDir, "java", "Java " + expected)), null, false);
     }
 
-    /** How to change memory or Java in the launcher this pack runs in ({@code value} may be null: just where). */
+    /** How to change memory or Java in the launcher this modpack runs in ({@code value} may be null: just where). */
     private static String launcherSteps(Path gameDir, String what, String value) {
         boolean memory = what.equals("memory");
         String to = value == null ? "." : " > " + value + ".";
         if (Files.isRegularFile(gameDir.resolve("minecraftinstance.json"))) {
-            return "CurseForge: three dots next to Play > Profile options > " + (memory
-                    ? "Memory Settings > Custom RAM Allocation" : "Advanced Settings > Java") + to;
+            return t(memory ? "steps.curseforge.memory" : "steps.curseforge.java") + to;
         }
         Path parent = gameDir.toAbsolutePath().getParent();
         if (parent != null && Files.isRegularFile(parent.resolve("instance.cfg"))) {
-            return "Prism: Edit instance > Settings > Java > " + (memory ? "Maximum memory allocation" : "Java installation")
-                    + to;
+            return t(memory ? "steps.prism.memory" : "steps.prism.java") + to;
         }
-        if (value == null) return memory ? "It's the memory setting (-Xmx) in your launcher." : "It's in your launcher's settings.";
-        return memory ? "In your launcher's settings, give the game " + value + " of memory (-Xmx)."
-                : "In your launcher's settings, pick " + value + ".";
+        if (value == null) return memory ? t("steps.other.memory") : t("steps.other.java");
+        return memory ? t("steps.other.memory_to", value) : t("steps.other.java_to", value);
     }
 
-    /** The pack author's recommended memory, which CurseForge uses when "use recommended" is on. */
+    /**
+     * The modpack author's recommended memory in MB, as CurseForge keeps it for an installed modpack:
+     * {@code manifest.minecraft.recommendedRam} in minecraftinstance.json, and {@code minecraft.recommendedRam} in the
+     * modpack's own manifest.json beside it. (A profile someone built themselves has neither: CurseForge only writes
+     * the number when the modpack is exported.) 0 when there is none.
+     */
     static long curseForgeRecommendedMb(Path gameDir) {
-        Path cf = gameDir.resolve("minecraftinstance.json");
-        if (!Files.isRegularFile(cf)) return 0;
-        try {
-            Map<String, Object> o = Json.parseObject(Files.readString(cf, StandardCharsets.UTF_8));
-            return o.get("recommendedRam") instanceof Double d ? d.longValue() : 0;
-        } catch (IOException | RuntimeException e) {
-            return 0;
+        long mb = 0;
+        Map<String, Object> instance = json(gameDir.resolve("minecraftinstance.json"));
+        if (instance != null) {
+            mb = number(at(instance, "manifest", "minecraft", "recommendedRam"));
+            if (mb <= 0) mb = number(instance.get("recommendedRam")); // never seen in a real file; read by older versions
         }
+        if (mb <= 0) {
+            Map<String, Object> manifest = json(gameDir.resolve("manifest.json"));
+            if (manifest != null) mb = number(at(manifest, "minecraft", "recommendedRam"));
+        }
+        return Math.max(0, mb);
+    }
+
+    private static Map<String, Object> json(Path file) {
+        if (!Files.isRegularFile(file)) return null;
+        try {
+            return Json.parseObject(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** The value at a path of keys, or null when a step is missing or isn't an object. */
+    private static Object at(Map<String, Object> o, String... keys) {
+        Object v = o;
+        for (String k : keys) {
+            if (!(v instanceof Map<?, ?> m)) return null;
+            v = m.get(k);
+        }
+        return v;
+    }
+
+    private static long number(Object v) {
+        return v instanceof Number n ? n.longValue() : 0;
     }
 
     static String gb(long mb) {
@@ -142,21 +184,26 @@ public final class SetupCheck {
     }
 
     public static void ignore(Path checkEngineFolder, String key) {
-        Properties p = settings(checkEngineFolder);
-        p.setProperty(key, "true");
         try {
-            Files.createDirectories(checkEngineFolder);
-            try (Writer out = Files.newBufferedWriter(checkEngineFolder.resolve(LaunchIntercept.SETTINGS_FILE),
-                    StandardCharsets.UTF_8)) {
-                p.store(out, "Check Engine settings. launch_popup: show a window before the loading screen when the"
-                        + " modpack won't start (true/false). ignore_memory / ignore_java: don't warn about those.");
-            }
+            save(checkEngineFolder, key, "true");
         } catch (IOException ignored) {
             // asked again next time
         }
     }
 
-    private static Properties settings(Path checkEngineFolder) {
+    /** One setting saved in checkengine/settings.properties, the others kept. */
+    static void save(Path checkEngineFolder, String key, String value) throws IOException {
+        Properties p = settings(checkEngineFolder);
+        p.setProperty(key, value);
+        Files.createDirectories(checkEngineFolder);
+        try (Writer out = Files.newBufferedWriter(checkEngineFolder.resolve(LaunchIntercept.SETTINGS_FILE),
+                StandardCharsets.UTF_8)) {
+            PropertiesFile.store(p, out, "Check Engine settings. launch_popup: show a window before the loading screen when the"
+                    + " modpack won't start (true/false). ignore_memory / ignore_java: don't warn about those.");
+        }
+    }
+
+    static Properties settings(Path checkEngineFolder) {
         Properties p = new Properties();
         Path file = checkEngineFolder.resolve(LaunchIntercept.SETTINGS_FILE);
         if (!Files.isRegularFile(file)) return p;

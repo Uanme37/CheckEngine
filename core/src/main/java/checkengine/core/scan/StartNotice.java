@@ -9,6 +9,22 @@ import java.util.List;
 public final class StartNotice {
     private StartNotice() {}
 
+    /** What a line of the toast is about, so the toast can colour it without reading the sentence. */
+    public enum Kind { FIXED, SLOWER, PLAIN }
+
+    public record Line(Kind kind, String text) {}
+
+    /**
+     * The toast's lines, each with its kind: what's fixed first, then the slower start. Empty when there is nothing
+     * to say.
+     */
+    public static List<Line> lines(List<String> fixed, String slower) {
+        List<Line> out = new java.util.ArrayList<>();
+        if (fixed != null && !fixed.isEmpty()) out.add(new Line(Kind.FIXED, fixedLine(fixed)));
+        if (slower != null && !slower.isBlank()) out.add(new Line(Kind.SLOWER, slower));
+        return out;
+    }
+
     /**
      * @param fixed  problems gone since the last launch (FixedProblems), maybe empty
      * @param slower the slower-start text, or null

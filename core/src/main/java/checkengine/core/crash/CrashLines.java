@@ -15,6 +15,12 @@ public final class CrashLines {
     public static final int MAX = 6;
     private static final int MAX_CHARS = 200;
     private static final Pattern LOADING_ISSUE = Pattern.compile("^-- Mod loading issue for: ([a-z0-9_.-]+) --");
+    /**
+     * NeoForge 26.1 writes no "Mod loading issue for" section: only "- CE Test Crash Mod (cecrash) has failed to load
+     * correctly" under the error. Read the mod from that line too (2026-12-02: a removed mod that crashed while loading
+     * got no "no longer installed" line because the crash had no mod).
+     */
+    private static final Pattern FAILED_LINE = Pattern.compile("^- .+ \\(([a-z0-9_.-]+)\\) has failed to load correctly");
 
     /** One line from the crash, and whether it names the mod at fault. */
     public record KeyLine(String text, boolean culprit) {}
@@ -72,11 +78,30 @@ public final class CrashLines {
             if (m.find() && isMod(m.group(1))) return m.group(1);
             Matcher li = LOADING_ISSUE.matcher(l.strip());
             if (loading == null && li.find() && !li.group(1).equals("checkengine")) loading = li.group(1);
+            Matcher fl = FAILED_LINE.matcher(l.strip());
+            if (loading == null && fl.find() && !fl.group(1).equals("checkengine")) loading = fl.group(1);
         }
         return loading;
     }
 
     /** The version of mod {@code modId} in the report's mod list ("file.jar |Name |id |1.2.3 |..."), or null. */
+    /**
+     * id -> name from the crash report's own mod list ("file |Name |id |version"), for the IDs asked about: names a
+     * mod that is no longer installed the same way the report does.
+     */
+    public static java.util.Map<String, String> namesInReport(String report, java.util.Collection<String> ids) {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        if (report == null || ids == null || ids.isEmpty()) return out;
+        for (String l : report.split("\n")) {
+            if (!l.contains("|")) continue;
+            String[] cols = l.split("\\|");
+            if (cols.length < 4) continue;
+            String id = cols[2].strip(), name = cols[1].strip();
+            if (ids.contains(id) && !name.isEmpty() && !name.equalsIgnoreCase(id)) out.putIfAbsent(id, name);
+        }
+        return out;
+    }
+
     public static String versionInReport(String report, String modId) {
         if (report == null || modId == null) return null;
         for (String l : report.split("\n")) {

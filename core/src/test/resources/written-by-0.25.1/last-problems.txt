@@ -1,0 +1,4 @@
+Missing mod: demolib
+Duplicate mod: Demotools
+2 minimaps: Xaerominimap and Journeymap
+Zip file in mods folder: shaders-pack.zip

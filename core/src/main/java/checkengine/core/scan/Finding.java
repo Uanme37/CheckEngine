@@ -11,8 +11,78 @@ import java.util.List;
  * @param detail   what's wrong, in plain English
  * @param fix      what to do about it
  * @param files    jar file names involved
+ * @param kind     which answer of this code it is when the code has several ("not-ready"); null when the code says it
+ * @param subject  what it is about, never a sentence: a mod ID, two IDs joined with "+", or a file name; may be null
+ * @param oldTitle the English title as 0.25.1 wrote it, when today's title is worded differently; null = same as title
+ * @param shortfallMb for the "too little memory" warning: how many MB are missing; null for everything else
+ * @param mods     the IDs of the mods the title, detail and fix were built with (see {@link #naming}); never saved
  */
-public record Finding(Severity severity, String code, String title, String detail, String fix, List<String> files) {
+public record Finding(Severity severity, String code, String title, String detail, String fix, List<String> files,
+        String kind, String subject, String oldTitle, Long shortfallMb, List<String> mods) {
+
+    public Finding(Severity severity, String code, String title, String detail, String fix, List<String> files) {
+        this(severity, code, title, detail, fix, files, null, null, null, null, List.of());
+    }
+
+    public Finding {
+        mods = mods == null ? List.of() : List.copyOf(mods);
+    }
+
+    /**
+     * This finding, remembering the mods its sentences were built with (their IDs, as the code that wrote the
+     * sentence had them in hand). Shown to a player, every one of them is written by name: never by searching the text.
+     */
+    public Finding naming(String... ids) {
+        java.util.LinkedHashSet<String> all = new java.util.LinkedHashSet<>(mods);
+        for (String id : ids) if (id != null && !id.isBlank()) all.add(id);
+        return new Finding(severity, code, title, detail, fix, files, kind, subject, oldTitle, shortfallMb, List.copyOf(all));
+    }
+
+    /** This finding, about {@code subject} (a mod ID or file name). */
+    public Finding about(String subject) {
+        return new Finding(severity, code, title, detail, fix, files, kind, subject, oldTitle, shortfallMb, mods);
+    }
+
+    /** This finding, marked as one answer of its code. */
+    public Finding kind(String kind) {
+        return new Finding(severity, code, title, detail, fix, files, kind, subject, oldTitle, shortfallMb, mods);
+    }
+
+    /** This finding, remembering the English title an older version saved for it. */
+    public Finding was(String oldTitle) {
+        return new Finding(severity, code, title, detail, fix, files, kind, subject, oldTitle, shortfallMb, mods);
+    }
+
+    /** Same answer, new words: keeps what it is and what it is about. */
+    public Finding reworded(String title, String detail, String fix) {
+        return new Finding(severity, code, title, detail, fix, files, kind, subject, oldTitle(), shortfallMb, mods);
+    }
+
+    /** This finding, saying how many MB of memory are missing. */
+    public Finding shortBy(long mb) {
+        return new Finding(severity, code, title, detail, fix, files, kind, subject, oldTitle, mb, mods);
+    }
+
+    public boolean is(String kind) {
+        return kind.equals(this.kind);
+    }
+
+    /** The English title older versions saved on disk for this finding. */
+    public String oldTitle() {
+        return oldTitle == null ? title : oldTitle;
+    }
+
+    /**
+     * What saved choices match on ("Don't show again", a modpack's hide_warnings, the Fixed toast, the warnings log):
+     * the code, the kind when there is one, and the subject. Never a sentence, so rewording or translating a title
+     * changes nothing on disk. Example: {@code duplicate-mod:create}.
+     */
+    public String key() {
+        String k = kind == null || kind.isBlank() ? code : code + "/" + kind;
+        String about = subject != null && !subject.isBlank() ? subject
+                : files == null || files.isEmpty() ? null : String.join("+", files); // no subject given: its files
+        return about == null ? k : k + ":" + about.strip().toLowerCase(java.util.Locale.ROOT);
+    }
 
     public enum Severity {
         /** The game will crash or the mod won't load. */

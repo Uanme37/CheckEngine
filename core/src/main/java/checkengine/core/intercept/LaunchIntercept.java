@@ -1,5 +1,6 @@
 package checkengine.core.intercept;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.crash.CrashDoctor;
 import checkengine.core.crash.CrashDoctor.LastCrash;
 import checkengine.core.scan.Changes;
@@ -31,8 +32,12 @@ public final class LaunchIntercept {
         WILL_FAIL,
         /** The last launch crashed and no mods changed since: it will very likely crash the same way. */
         MAY_FAIL,
-        /** Misfire finished: here's the mod behind the crash. */
-        FOUND
+        /** Find the Bad Mod (or Config) finished: here's the one behind the crash. */
+        FOUND,
+        /** The search finished with a few that need each other, or a list to try. */
+        NARROWED,
+        /** The search couldn't finish. */
+        GAVE_UP
     }
 
     public enum Choice { QUIT, CONTINUE, STRIP_MINE }
@@ -69,17 +74,24 @@ public final class LaunchIntercept {
     public record Message(Level level, List<String> problems, List<String> details, List<String> changed,
                           List<String> fixes, Path report, Runnable stripMine, int stripMineMods,
                           java.util.function.BooleanSupplier stripMineLocked, Runnable quitFix,
-                          List<String> goBack, GoBackOffer goBackRun, boolean stripMineConfigs, String changedSince) {
+                          List<String> goBack, GoBackOffer goBackRun, boolean stripMineConfigs, String changedSince,
+                          CrashAnswer answer) {
         public Message(Level level, List<String> problems, List<String> details, List<String> changed,
                        List<String> fixes, Path report) {
-            this(level, problems, details, changed, fixes, report, null, 0, null, null, List.of(), null, false, null);
+            this(level, problems, details, changed, fixes, report, null, 0, null, null, List.of(), null, false, null, null);
+        }
+
+        /** With the crash answer line ("Likely: Demo Machines") over the problems. */
+        Message withAnswer(CrashAnswer a) {
+            return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
+                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince, a);
         }
 
         /** The fix without the search's name, when Misfire is switched off. */
         Message withFixes(LastCrash crash) {
             String fix = checkengine.core.crash.CrashTranslator.withoutMisfire(crash.main().fix());
             return new Message(level, problems, details, changed, fix == null ? List.of() : List.of(fix), report, stripMine,
-                    stripMineMods, stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince);
+                    stripMineMods, stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince, answer);
         }
 
         Message withStripMine(Runnable start, int mods, java.util.function.BooleanSupplier locked) {
@@ -88,22 +100,22 @@ public final class LaunchIntercept {
 
         Message withStripMine(Runnable start, int mods, java.util.function.BooleanSupplier locked, boolean configs) {
             return new Message(level, problems, details, changed, fixes, report, start, mods, locked, quitFix, goBack,
-                    goBackRun, configs, changedSince);
+                    goBackRun, configs, changedSince, answer);
         }
 
         Message withQuitFix(Runnable fix) {
             return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
-                    stripMineLocked, fix, goBack, goBackRun, stripMineConfigs, changedSince);
+                    stripMineLocked, fix, goBack, goBackRun, stripMineConfigs, changedSince, answer);
         }
 
         Message withGoBack(List<String> lines, GoBackOffer run) {
             return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
-                    stripMineLocked, quitFix, lines, run, stripMineConfigs, changedSince);
+                    stripMineLocked, quitFix, lines, run, stripMineConfigs, changedSince, answer);
         }
 
         Message withChangedSince(String when) {
             return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
-                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, when);
+                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, when, answer);
         }
 
         /** True if CurseForge has the pack locked, so Misfire can't start yet. */
@@ -117,23 +129,23 @@ public final class LaunchIntercept {
         }
 
         public String headline() {
-            if (level == Level.FOUND) {
-                if (problems.get(0).startsWith(GAVE_UP)) return "MISFIRE COULDN'T FINISH";
-                return problems.size() == 1 ? "MISFIRE FOUND IT" : "MISFIRE NARROWED IT DOWN";
-            }
-            return level == Level.WILL_FAIL ? "STARTUP WILL FAIL" : "STARTUP WILL PROBABLY FAIL AGAIN";
+            if (level == Level.GAVE_UP) return t("result.gaveup.title");
+            if (level == Level.NARROWED) return t("result.stuck.title");
+            if (level == Level.FOUND) return stripMineConfigs ? t("result.config.title") : t("result.mod.title");
+            return level == Level.WILL_FAIL ? t("headline.will_fail") : t("headline.likely_fail_again");
         }
 
         /** Plain text, for the log and for the simple fallback box. */
         public String toText() {
             StringBuilder sb = new StringBuilder(headline()).append('\n');
+            if (answer != null) sb.append(answer.line()).append('\n');
             problems.forEach(p -> sb.append(p).append('\n'));
             details.forEach(d -> sb.append("  ").append(d).append('\n'));
             if (!changed.isEmpty()) {
-                sb.append("Changed since it last worked:\n");
+                sb.append(t("changed")).append(":\n");
                 changed.forEach(c -> sb.append("  ").append(c).append('\n'));
             }
-            fixes.forEach(f -> sb.append("Fix: ").append(f).append('\n'));
+            fixes.forEach(f -> sb.append(t("fix")).append(": ").append(f).append('\n'));
             return sb.toString().strip();
         }
     }
@@ -143,52 +155,90 @@ public final class LaunchIntercept {
     /** The loader is going to refuse the pack: what's wrong, biggest problem first. */
     public static Message willFail(List<RootProblem> roots, Changes changes, Path report) {
         List<String> problems = new ArrayList<>();
-        for (RootProblem r : roots) problems.add(r.title()); // all of them: the window scrolls
+        // a mod that was removed is called what its own jar called it, the same name as in the Changed list below
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.NONE.remembering(changes);
+        // all of them: the window scrolls. A missing library by its name too: "Balm (balm) is missing"
+        for (RootProblem r : roots) problems.add(names.title(r.title()));
         List<String> details = new ArrayList<>();
         RootProblem first = roots.get(0);
         int stopped = first.affected().size();
-        if (stopped > 0) details.add("→ " + stopped + (stopped == 1 ? " mod can't load" : " mods can't load"));
-        if (first.certainty() != null) details.add("How sure: " + first.certainty());
-        List<String> fixes = roots.stream().map(RootProblem::fix).filter(f -> f != null).distinct().toList();
+        if (stopped > 0) details.add(stopped == 1 ? t("cant_load.one") : t("cant_load.many", stopped));
+        if (first.certainty() != null) details.add(t("how_sure", first.certainty()));
+        List<String> fixes = roots.stream().filter(r -> r.fix() != null)
+                .map(r -> names.with(r.title(), r.fix())).distinct().toList();
         return new Message(Level.WILL_FAIL, problems, details, changedLines(changes), fixes, report)
                 .withChangedSince(changes == null ? null : checkengine.core.ui.UiText.date(changes.since()));
     }
 
     /** The last launch crashed and the mods are the same as then. */
     public static Message mayFail(LastCrash crash, Path report) {
-        Finding main = crash.main();
-        List<String> details = List.of("Last launch (" + crash.when() + ") crashed, and no mods changed since then.");
-        return new Message(Level.MAY_FAIL, List.of(main.title()), details, List.of(),
-                main.fix() == null ? List.of() : List.of(main.fix()), report);
+        return mayFail(crash, report, checkengine.core.scan.ModNames.NONE);
     }
 
-    /** What Misfire found, for the window. */
-    static final String GAVE_UP = "Misfire couldn't finish the search";
+    /** The same, with the mods' names. */
+    public static Message mayFail(LastCrash crash, Path report, checkengine.core.scan.ModNames names) {
+        Finding main = crash.main(names);
+        List<String> details = List.of(t("repeat.when",
+                checkengine.core.ui.UiText.date(crash.when())));
+        // as on Crash Help: "Likely: Demo Machines" on its own line, the answer's own sentence under it
+        String head = crash.headline();
+        CrashAnswer answer = new CrashAnswer(crash.confidence(), head == null ? null : names.text(head, List.of(head), false));
+        return new Message(Level.MAY_FAIL, List.of(checkengine.core.ui.Answer.sentence(main.title(), answer.name())), details, List.of(),
+                main.fix() == null ? List.of() : List.of(main.fix()), report).withAnswer(answer);
+    }
+
+    /** A crash answer's first line: how sure, and the mod it points at (null when it names none). */
+    public record CrashAnswer(checkengine.core.crash.CrashTranslator.Confidence confidence, String name) {
+        /** How sure, in the window's language. */
+        public String word() {
+            return checkengine.core.text.Lang.get("confidence." + confidence.name().toLowerCase(java.util.Locale.ROOT));
+        }
+
+        /** "Likely: Demo Machines", or just "Not sure". */
+        public String line() {
+            return name == null || confidence == checkengine.core.crash.CrashTranslator.Confidence.NOT_SURE ? word() : word() + ": " + name;
+        }
+    }
+
+    /**
+     * Which letters the last window used and why ("the game's own letters (...)" or "system letters (...): ..."), for
+     * one log line; null when no window was shown.
+     */
+    public static String windowLetters() {
+        return Popup.lettersNote;
+    }
+
+    /** A sentence of the window, from the text file. */
+    static String t(String key, Object... args) {
+        return checkengine.core.text.Lang.get("window." + key, args);
+    }
+
+    /** Whether a finished search is what this says. */
+    static boolean searchDone(Level l) {
+        return l == Level.FOUND || l == Level.NARROWED || l == Level.GAVE_UP;
+    }
 
     static Message stripMineResult(StripMine.State done, Path report) {
         return stripMineResult(done, report, null);
     }
 
-    /** As above; with the mods folder, "QUIT AND FIX IT" switches the faulty mod off (and what can't run without it). */
+    /** As above; with the mods folder, "Quit and fix it" switches the bad mod off (and what can't run without it). */
     static Message stripMineResult(StripMine.State done, Path report, Path modsFolder) {
         if (done.gaveUp()) {
             List<String> notes = done.notes();
-            return new Message(Level.FOUND, List.of(GAVE_UP), List.of(
-                    "Test rounds kept failing in a different way: switching mods off broke other mods.",
-                    notes.isEmpty() ? "" : notes.get(notes.size() - 1)), List.of(), List.of("Every mod is switched back "
-                    + "on. Use Help > Copy for help and send that to the modpack's author, with the crash report."), report);
+            List<String> details = new ArrayList<>();
+            if (!notes.isEmpty()) details.add(notes.get(notes.size() - 1));
+            return new Message(Level.GAVE_UP, List.of(t("result.gaveup.1")), details, List.of(), List.of(t("result.gaveup.2")), report);
         }
         if (done.configs()) return configResult(done, report, modsFolder);
         String found = done.found();
-        List<String> problems = found != null ? List.of(found + " causes the crash")
-                : done.suspects().stream().limit(10).map(f -> f + " (one of these)").toList();
+        List<String> problems = found != null ? List.of(t("result.causes", found))
+                : done.suspects().stream().limit(10).map(f -> t("result.one_of", f)).toList();
         List<String> details = new ArrayList<>();
-        if (!done.crash().isEmpty()) details.add("The crash: " + done.crash());
-        details.add("Found in " + done.round() + (done.round() == 1 ? " round." : " rounds.")
-                + " Every mod is switched back on.");
+        if (!done.crash().isEmpty()) details.add(t("result.crash", StripMine.crashWithNames(done.crash(), modsFolder)));
+        details.add((done.round() == 1 ? t("result.rounds.one") : t("result.rounds.many", done.round())) + " " + t("result.mods_back"));
         if (found == null) {
-            return new Message(Level.FOUND, problems, details, List.of(), List.of("These mods need each other, so Strip "
-                    + "Mine can't split them. Update them, or remove them one at a time."), report);
+            return new Message(Level.NARROWED, problems, details, List.of(), List.of(t("result.stuck.fix")), report);
         }
         List<String> off = List.of(found);
         if (modsFolder != null) {
@@ -199,12 +249,10 @@ public final class LaunchIntercept {
             }
         }
         List<String> others = off.subList(1, off.size());
-        String what = others.isEmpty() ? found : found + " and the " + others.size() + " mod" + (others.size() == 1
-                ? "" : "s") + " that need it (" + String.join(", ", others.stream().limit(4).toList())
-                + (others.size() > 4 ? ", ..." : "") + ")";
-        List<String> fixes = List.of(
-                "Quit and fix it switches off " + what + " (renamed to .disabled, not deleted).",
-                "Or update it, or send the crash report to its author.");
+        String list = String.join(", ", others.stream().limit(4).toList()) + (others.size() > 4 ? ", ..." : "");
+        String what = others.isEmpty() ? found : others.size() == 1 ? t("result.and_one", found, list)
+                : t("result.and_many", found, others.size(), list);
+        List<String> fixes = List.of(t("result.mod.fix", what), t("result.mod.fix.or"));
         Message m = new Message(Level.FOUND, problems, details, List.of(), fixes, report);
         if (modsFolder == null) return m;
         List<String> toSwitch = off;
@@ -216,22 +264,18 @@ public final class LaunchIntercept {
         });
     }
 
-    /** What a search over config files found: "QUIT AND FIX IT" puts back that file's last working version. */
+    /** What a search over config files found: "Quit and fix it" puts back that file's last working version. */
     private static Message configResult(StripMine.State done, Path report, Path modsFolder) {
         String found = done.found();
         List<String> details = new ArrayList<>();
-        if (!done.crash().isEmpty()) details.add("The crash: " + done.crash());
-        details.add("Found in " + done.round() + (done.round() == 1 ? " round." : " rounds.")
-                + " Every config file is back as you had it.");
+        if (!done.crash().isEmpty()) details.add(t("result.crash", done.crash()));
+        details.add((done.round() == 1 ? t("result.rounds.one") : t("result.rounds.many", done.round())) + " " + t("result.configs_back"));
         if (found == null) {
-            return new Message(Level.FOUND, done.suspects().stream().limit(10).map(f -> f + " (one of these)").toList(),
-                    details, List.of(), List.of("Put these back one at a time, or all at once with Go back on the Pit Stop screen."),
-                    report).withStripMine(null, 0, null, true);
+            return new Message(Level.NARROWED, done.suspects().stream().limit(10).map(f -> t("result.one_of", f)).toList(),
+                    details, List.of(), List.of(t("result.config.stuck.fix")), report).withStripMine(null, 0, null, true);
         }
-        Message m = new Message(Level.FOUND, List.of(found + " causes the crash"), details, List.of(), List.of(
-                "Quit and fix it puts back " + found + " as it was when the modpack last worked. Your version is "
-                        + "kept in checkengine/config-undo-<date>, nothing is deleted.",
-                "Or open it and undo your last edit there."), report).withStripMine(null, 0, null, true);
+        Message m = new Message(Level.FOUND, List.of(t("result.causes", found)), details, List.of(), List.of(
+                t("result.config.fix", found), t("result.config.fix.or")), report).withStripMine(null, 0, null, true);
         if (modsFolder == null) return m;
         return m.withQuitFix(() -> {
             try {
@@ -241,6 +285,15 @@ public final class LaunchIntercept {
                 // the file stays as it is; the result says which one it is
             }
         });
+    }
+
+    /** The mods' names as the loader found them, for the answer line. */
+    private static checkengine.core.scan.ModNames names(PackSnapshot now) {
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        now.mods().forEach((id, e) -> {
+            if (e.name() != null && !e.name().isBlank()) out.put(id, e.name());
+        });
+        return checkengine.core.scan.ModNames.of(out);
     }
 
     /** The mods of the latest launch, whether it worked or crashed. */
@@ -274,6 +327,7 @@ public final class LaunchIntercept {
         }
         PackSnapshot previous = PackSnapshot.load(checkEngineFolder, LAST_LAUNCH_FILE);
         boolean previousStarted = reachedTitleScreen(checkEngineFolder);
+        long previousLaunch = startedAt(checkEngineFolder);
         try {
             now.save(checkEngineFolder, LAST_LAUNCH_FILE);
         } catch (IOException ignored) {
@@ -285,6 +339,10 @@ public final class LaunchIntercept {
         if (previousStarted) return null;
         LastCrash crash = CrashDoctor.peek(gameDir, checkEngineFolder);
         if (crash == null) return null;
+        // The crash is from before the last launch: the player changed the mods after it, started the game and closed
+        // it again without a crash (Quit in this window, or the launcher closed). That launch did not crash, so
+        // "the last launch crashed and no mods changed since" would be wrong on both counts.
+        if (!crashedInTheLastLaunch(crash.file(), previousLaunch)) return null;
         // A random timing crash usually doesn't happen twice: launching again is the fix, so don't warn against it.
         if (Finding.TIMING_CRASH.equals(crash.main().code())) return null;
         Path details;
@@ -296,7 +354,7 @@ public final class LaunchIntercept {
         // The modpack maker switched the search off: say what happened, offer no search.
         if (!checkengine.core.scan.Modules.load(gameDir)
                 .on(checkengine.core.scan.Modules.Part.MISFIRE)) {
-            return mayFail(crash, details).withFixes(crash);
+            return mayFail(crash, details, names(now)).withFixes(crash);
         }
         // A pack that crashes while loading never reaches Mechanic: offer Misfire right here.
         Path mods = gameDir.resolve("mods");
@@ -314,7 +372,7 @@ public final class LaunchIntercept {
         List<String> configs = checkengine.core.strip.ConfigStrip.suspects(gameDir, checkEngineFolder,
                 lastGood == null ? null : lastGood.changesTo(now));
         if (lastGood != null && !configs.isEmpty()) {
-            return mayFail(crash, details).withStripMine(() -> {
+            return mayFail(crash, details, names(now)).withStripMine(() -> {
                 try {
                     checkengine.core.strip.ConfigStrip.start(gameDir, checkEngineFolder, configs, title,
                             startup, false);
@@ -324,7 +382,7 @@ public final class LaunchIntercept {
                 }
             }, configs.size(), () -> false, true);
         }
-        return mayFail(crash, details).withStripMine(() -> {
+        return mayFail(crash, details, names(now)).withStripMine(() -> {
             try {
                 StripMine.start(mods, checkEngineFolder, title, startup, false);
                 StripMineHelper.launch(gameDir, mods, checkEngineFolder);
@@ -340,6 +398,30 @@ public final class LaunchIntercept {
      * record this check wrote when that launch started.
      */
     static boolean reachedTitleScreen(Path checkEngineFolder) {
+        return reachedTitle(checkEngineFolder);
+    }
+
+    /** When the last launch started: the time its mods were written down (0 when there is no record). */
+    static long startedAt(Path checkEngineFolder) {
+        try {
+            Path started = checkEngineFolder.resolve(LAST_LAUNCH_FILE);
+            return Files.isRegularFile(started) ? Files.getLastModifiedTime(started).toMillis() : 0;
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    /** Whether this crash report was written by the last launch, not by one before it. Unknown counts as yes. */
+    static boolean crashedInTheLastLaunch(Path crashFile, long lastLaunchStarted) {
+        if (crashFile == null || lastLaunchStarted <= 0) return true;
+        try {
+            return Files.getLastModifiedTime(crashFile).toMillis() >= lastLaunchStarted;
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    private static boolean reachedTitle(Path checkEngineFolder) {
         try {
             Path started = checkEngineFolder.resolve(LAST_LAUNCH_FILE);
             if (!Files.isRegularFile(started)) return false;
@@ -366,7 +448,7 @@ public final class LaunchIntercept {
         for (Changes.Change c : changes.changes()) {
             out.add(switch (c.type()) {
                 case ADDED -> "+ " + c.name() + " " + c.to();
-                case CONFIG -> "* " + c.to() + " config " + c.name();
+                case CONFIG -> "* " + c.to() + " " + c.name(); // "* changed config/demo.toml": the path says it is a config
                 case REMOVED -> "- " + c.name() + " " + c.from();
                 case UPDATED -> (c.downgrade() ? "↓ " : "~ ") + c.name() + " " + c.from() + " → " + c.to();
             });
@@ -394,7 +476,7 @@ public final class LaunchIntercept {
             try {
                 Files.createDirectories(checkEngineFolder);
                 try (Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                    p.store(out, "Check Engine settings. launch_popup: show a window before the loading screen when the"
+                    PropertiesFile.store(p, out, "Check Engine settings. launch_popup: show a window before the loading screen when the"
                             + " modpack won't start (true/false)");
                 }
             } catch (IOException ignored) {
@@ -402,6 +484,16 @@ public final class LaunchIntercept {
             }
         }
         return !"false".equalsIgnoreCase(p.getProperty("launch_popup", "true").strip());
+    }
+
+    /** The launch_popup switch as saved (for the settings page: writes nothing, and a Misfire round doesn't count). */
+    public static boolean popupOn(Path checkEngineFolder) {
+        return !"false".equalsIgnoreCase(SetupCheck.settings(checkEngineFolder).getProperty("launch_popup", "true").strip());
+    }
+
+    /** The settings page's switch: saves launch_popup, keeping the file's other settings. */
+    public static void setPopup(Path checkEngineFolder, boolean on) throws IOException {
+        SetupCheck.save(checkEngineFolder, "launch_popup", Boolean.toString(on));
     }
 
     /**
@@ -417,7 +509,7 @@ public final class LaunchIntercept {
      * else would show (it's already been cleared).
      */
     public static boolean shows(Message message, Path gameDir) {
-        return message.level() == Level.FOUND || checkengine.core.scan.Modules.load(gameDir)
+        return searchDone(message.level()) || checkengine.core.scan.Modules.load(gameDir)
                 .on(checkengine.core.scan.Modules.Part.IGNITION);
     }
 
@@ -431,7 +523,7 @@ public final class LaunchIntercept {
      * and removed mods back, configs back, in one click. Not for Misfire's own result (it already names the mod).
      */
     static Message withGoBack(Message m, Path gameDir) {
-        if (gameDir == null || m.level() == Level.FOUND) return m;
+        if (gameDir == null || searchDone(m.level())) return m;
         Path folder = gameDir.resolve("checkengine");
         checkengine.core.strip.GoBack.Plan plan;
         try {
@@ -462,7 +554,8 @@ public final class LaunchIntercept {
             checkengine.core.ui.ScreenHelp.misfire(checkengine.core.scan.Modules.load(gameDir)
                     .on(checkengine.core.scan.Modules.Part.MISFIRE));
             message = withGoBack(message, gameDir);
-            Choice c = Popup.show(message, logo(), checkengine.core.scan.PackInfo.load(gameDir));
+            Message shown = message;
+            Choice c = whileOpen(() -> Popup.show(shown, logo(), checkengine.core.scan.PackInfo.load(gameDir), gameDir));
             if (c == Choice.STRIP_MINE && message.stripMine() != null) {
                 message.stripMine().run(); // the helper sets up round 1 once the game has closed
                 return Choice.QUIT;
@@ -470,7 +563,8 @@ public final class LaunchIntercept {
             return c;
         } catch (Throwable t) {
             try {
-                return Popup.simple(message);
+                Message plain = message;
+                return whileOpen(() -> Popup.simple(plain));
             } catch (Throwable ignored) {
                 return Choice.CONTINUE;
             }
@@ -481,9 +575,22 @@ public final class LaunchIntercept {
     public static Choice askSetting(SetupCheck.Warning warning, Path checkEngineFolder) {
         if (!windowAllowed()) return Choice.CONTINUE;
         try {
-            return Popup.showSetting(warning, logo(), checkEngineFolder);
+            return whileOpen(() -> Popup.showSetting(warning, logo(), checkEngineFolder));
         } catch (Throwable t) {
             return Choice.CONTINUE;
+        }
+    }
+
+    /**
+     * Runs a window and notes how long it stood open, so the startup report and the usual start time leave that
+     * wait out: it is the player reading, not the game starting.
+     */
+    static <T> T whileOpen(java.util.concurrent.Callable<T> window) throws Exception {
+        long opened = System.nanoTime();
+        try {
+            return window.call();
+        } finally {
+            checkengine.core.scan.StartupTimes.windowWasOpen((System.nanoTime() - opened) / 1_000_000);
         }
     }
 

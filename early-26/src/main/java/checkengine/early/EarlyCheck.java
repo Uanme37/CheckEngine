@@ -63,6 +63,8 @@ public class EarlyCheck implements IDependencyLocator {
             List<LoadBlockers.Blocker> rules;
             LaunchIntercept.Message repeat;
             Path folder = FMLPaths.GAMEDIR.get().resolve("checkengine");
+            // the game isn't running yet: the window takes the player's language from the game's settings file
+            checkengine.core.text.Lang.use(checkengine.core.text.Lang.languageFromOptions(FMLPaths.GAMEDIR.get()));
             Path report = folder.resolve(REPORT_FILE);
             try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.holding("early check")) {
                 rules = DependencyRules.check(mods);
@@ -86,7 +88,7 @@ public class EarlyCheck implements IDependencyLocator {
                     roots.size(), report);
             if (StripMine.running(folder) != null) {
                 // A Misfire round: mods are off on purpose, so advice about them would only mislead.
-                pipeline.addIssue(ModLoadingIssue.error("{0}", IssueText.STRIP_MINE_ROUND));
+                pipeline.addIssue(ModLoadingIssue.error("{0}", IssueText.findRound()));
                 save(report, roots);
                 return;
             }
@@ -97,7 +99,7 @@ public class EarlyCheck implements IDependencyLocator {
                 return;
             }
             // "{0}" isn't in NeoForge's language file, so the screen shows the argument as is.
-            for (String text : IssueText.problems(problems)) pipeline.addIssue(ModLoadingIssue.error("{0}", text));
+            for (String text : IssueText.problems(problems, scan == null ? null : scan.changes())) pipeline.addIssue(ModLoadingIssue.error("{0}", text));
             var pack = checkengine.core.scan.PackInfo.load(FMLPaths.GAMEDIR.get());
             for (Finding f : pack.visible(IssueText.clues(scan, problems))) {
                 pipeline.addIssue(ModLoadingIssue.warning("{0}", IssueText.clue(f)));
@@ -114,11 +116,19 @@ public class EarlyCheck implements IDependencyLocator {
      * Pre-Launch Failure Intercept: on a player's game, show the Check Engine window now, before the loading screen.
      * Quit closes the game right away instead of waiting for the whole pack to load just to see the error.
      */
+    /** One line saying which letters the window used and why (the game's own, or system letters). */
+    private static void logLetters() {
+        String letters = LaunchIntercept.windowLetters();
+        if (letters != null) LOGGER.info("Check Engine: window letters: {}", letters);
+    }
+
     private static void intercept(LaunchIntercept.Message message, Path folder) {
         if (message == null || FMLLoader.getCurrent().getDist() != Dist.CLIENT || !LaunchIntercept.enabled(folder)) return;
         if (!LaunchIntercept.shows(message, FMLPaths.GAMEDIR.get())) return;
         LOGGER.warn("Check Engine: {}", message.toText().replace('\n', ' '));
-        if (LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get()) == LaunchIntercept.Choice.QUIT) {
+        LaunchIntercept.Choice choice = LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get());
+        logLetters();
+        if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);
         }
@@ -136,7 +146,9 @@ public class EarlyCheck implements IDependencyLocator {
             return;
         }
         LOGGER.warn("Check Engine: {}", w.toText());
-        if (LaunchIntercept.askSetting(w, folder) == LaunchIntercept.Choice.QUIT) {
+        LaunchIntercept.Choice choice = LaunchIntercept.askSetting(w, folder);
+        logLetters();
+        if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);
         }

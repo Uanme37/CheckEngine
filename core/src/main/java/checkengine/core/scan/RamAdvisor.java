@@ -92,7 +92,7 @@ public final class RamAdvisor {
         if (f.allocatedMb() <= 0) {
             out.add(new Finding(Severity.INFO, CODE, "Memory: give it about " + gb(rec), basis
                     + "\nCheck Engine couldn't tell how much memory the launcher gives it.",
-                    where, List.of()));
+                    where, List.<String>of()).kind("unknown"));
             return out;
         }
         String has = "It gets " + gb(f.allocatedMb()) + " (" + f.allocatedFrom() + ")"
@@ -102,19 +102,21 @@ public final class RamAdvisor {
                     + gb(rec) + ")", basis + "\n" + has + " Too little memory means stutters, freezes and "
                     + "\"OutOfMemoryError\" crashes.",
                     "Raise it to " + gb(rec) + ". " + (server ? where : "In CurseForge: right-click the modpack > Profile "
-                            + "Options > Allocated Memory (or Settings > Minecraft for all modpacks)."), List.of()));
+                            + "Options > Allocated Memory (or Settings > Minecraft for all modpacks)."), List.<String>of())
+                    .kind("too-little").shortBy(rec - f.allocatedMb()));
         } else if (f.systemMb() > 0 && f.allocatedMb() > f.systemMb() * 3 / 4) {
             out.add(new Finding(Severity.WARNING, CODE, "Memory: leaves too little for Windows",
                     has + " Windows, Discord and your browser need the rest, or everything starts swapping and lags.",
-                    "Lower it to about " + gb(Math.max(rec, f.systemMb() / 2)) + ".", List.of()));
+                    "Lower it to about " + gb(Math.max(rec, f.systemMb() / 2)) + ".", List.<String>of())
+                    .kind("too-much-for-pc"));
         } else if (f.allocatedMb() > rec + 6144) {
             out.add(new Finding(Severity.INFO, CODE, "Memory: more than it needs (" + gb(f.allocatedMb()) + ")",
                     basis + "\n" + has + " That's fine, but much more than needed can make Java's cleanup pauses "
                             + "longer (small hitches).",
-                    "About " + gb(rec) + " is plenty.", List.of()));
+                    "About " + gb(rec) + " is plenty.", List.<String>of()).kind("more-than-needed"));
         } else {
             out.add(new Finding(Severity.INFO, CODE, "Memory: looks right (" + gb(f.allocatedMb()) + ")",
-                    basis + "\n" + has + " About " + gb(rec) + " is recommended.", null, List.of()));
+                    basis + "\n" + has + " About " + gb(rec) + " is recommended.", null, List.<String>of()).kind("looks-right"));
         }
         return out;
     }

@@ -27,7 +27,7 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             # it in your modpack's config folder. Check Engine only reads that file and never changes it. This example
             # is rewritten each version. Leave a line out for the default.
             #
-            # pack_name: shown on Check Engine's screens ("My Modpack won't start"). Empty = the launcher's name.
+            # pack_name: shown on Check Engine's screens ("My Modpack won't start"). Empty = the name in the modpack's manifest, if it has one.
             # support_link: where players get help (Discord invite, GitHub issues, CurseForge page). Empty = no help link.
             # recommended_ram: the memory your modpack needs, e.g. 10G. Players who give it far less get a warning.
             #   Empty = CurseForge's recommended RAM, or Check Engine's own measurement.
@@ -36,7 +36,7 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             # quiet: true = players only see Check Engine when something stops the game or it crashed. Beats mode.
             # hide_warnings: warnings players don't need, comma-separated: a kind (same-job-mods, duplicate-mod,
             #   downgraded-mod, settings, update-notes) or words from the title (Xaero's Minimap).
-            # title_button: show or hide the Pit Stop button on the title screen (players can still change it).
+            # title_button: show or hide the Modpack Health button on the title screen (players can still change it).
             # title_button_pos: auto (beside Accessibility), bottom_left, bottom_right, top_left, top_right, or x,y.
             #   With FancyMenu you can also move it in FancyMenu's editor.
             # go_back_configs: what Go back offers first. true = mods and configs, false = mods only (your modpack's own
@@ -47,7 +47,7 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             # ignition: windows before the game loads, startup warnings. Off = the loader's own error screen only.
             # mechanic: the crash screen after a crash.
             # pit_pass: help when a server kicks a player.
-            # misfire: the search for the faulty mod.
+            # misfire: the search for the bad mod.
             # scrapyard: warnings before a world loses a removed mod, and the backup offer after a mod goes back a version.
             # pit_crew: /checkengine scan and the update notes screen.
             pack_name=
@@ -86,9 +86,17 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
         if (f.severity() == Finding.Severity.ERROR) return false;
         if (quiet) return true;
         // both sides in today's words: a maker's file may quote a title from an older version
+        // an entry is a kind ("same-job-mods"), a key ("duplicate-mod:create"), a mod ID, or words from a title;
+        // titles are matched in English as 0.25.1 wrote them too, so a maker's old entry keeps working when a title
+        // is reworded or translated
         String title = Wording.now(f.title()).toLowerCase(Locale.ROOT);
-        return hide.stream().anyMatch(h -> f.code().equalsIgnoreCase(h)
-                || title.contains(Wording.now(h).toLowerCase(Locale.ROOT)));
+        String old = Wording.now(f.oldTitle()).toLowerCase(Locale.ROOT);
+        List<String> about = f.subject() == null ? List.of() : List.of(f.subject().toLowerCase(Locale.ROOT).split("\\+"));
+        return hide.stream().anyMatch(h -> {
+            String words = Wording.now(h).toLowerCase(Locale.ROOT);
+            return f.code().equalsIgnoreCase(h) || f.key().equalsIgnoreCase(h) || about.contains(h.toLowerCase(Locale.ROOT))
+                    || title.contains(words) || old.contains(words);
+        });
     }
 
     /** The findings players get to see (see {@link #hides}). */
@@ -114,6 +122,16 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
         return !"false".equalsIgnoreCase(v) && !"mods".equalsIgnoreCase(v);
     }
 
+    /**
+     * Which Go back choice comes first (copper) on Crash Help. The modpack maker's go_back_configs wins when it is set;
+     * otherwise "Mods only" when the crash's answer blames a mod that was added or updated since the modpack last
+     * worked (that mod is the likely cause, the configs probably aren't), else "Mods and configs".
+     */
+    public static boolean goBackConfigsFirst(Path gameDir, boolean blamedModChanged) {
+        String v = gameDir == null ? "" : settings(gameDir).getProperty("go_back_configs", "").strip();
+        return v.isEmpty() ? !blamedModChanged : goBackConfigsByDefault(gameDir);
+    }
+
     /** The pack maker's default for Check Engine's title screen button: title_button=hide (or false) turns it off. */
     public static boolean titleButtonByDefault(Path gameDir) {
         if (gameDir == null) return true;
@@ -134,9 +152,10 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
     public static PackInfo load(Path gameDir) {
         if (gameDir == null) return new PackInfo(null, null, 0);
         Properties p = settings(gameDir);
-        String name = blankToNull(p.getProperty("pack_name"));
-        if (name == null) name = withoutCopyNumber(curseForgeName(gameDir));
-        if (name == null) name = withoutCopyNumber(prismName(gameDir));
+        // The modpack's name comes only from the modpack's own file (its maker's pack_name, or a launcher's
+        // manifest of the modpack it installed): ModpackId. Never the name typed into a launcher, never the folder's
+        // name: a player may have named those after themselves, and this name goes into headlines and copies.
+        String name = ModpackId.name(gameDir);
         String link = blankToNull(p.getProperty("support_link"));
         if (link != null && !link.matches("(?i)https?://\\S+")) link = null;
         List<String> hide = new java.util.ArrayList<>(java.util.Arrays.stream(p.getProperty("hide_warnings", "").split(","))
@@ -198,33 +217,6 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
         }
     }
 
-    /** The top-level "name" in CurseForge's minecraftinstance.json (not the loader's or a mod's). */
-    static String curseForgeName(Path gameDir) {
-        Path file = gameDir.resolve("minecraftinstance.json");
-        if (!Files.isRegularFile(file)) return null;
-        try {
-            return topLevelString(Files.readString(file, StandardCharsets.UTF_8), "name");
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
-    /** Prism / MultiMC: the game folder is .minecraft (or minecraft) inside the instance, next to instance.cfg. */
-    static String prismName(Path gameDir) {
-        Path parent = gameDir.toAbsolutePath().getParent();
-        if (parent == null) return null;
-        Path cfg = parent.resolve("instance.cfg");
-        if (!Files.isRegularFile(cfg)) return null;
-        try {
-            for (String line : Files.readAllLines(cfg, StandardCharsets.UTF_8)) {
-                if (line.startsWith("name=")) return blankToNull(line.substring(5));
-            }
-        } catch (IOException | RuntimeException ignored) {
-            // no name
-        }
-        return null;
-    }
-
     /** A string value of {@code key} directly inside the outermost JSON object, without a JSON library. */
     static String topLevelString(String json, String key) {
         int depth = 0;
@@ -271,11 +263,6 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             }
         }
         return out.toString();
-    }
-
-    /** "Test Modpack (1)": the launcher's second copy of a pack, still the same pack. */
-    static String withoutCopyNumber(String name) {
-        return name == null ? null : blankToNull(name.replaceFirst("\\s*\\(\\d+\\)$", ""));
     }
 
     private static String blankToNull(String s) {

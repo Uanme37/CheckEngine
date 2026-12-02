@@ -38,7 +38,8 @@ public final class ScreenHelp {
         PLACES.put("WORLDS STILL USE", "Removed mods");
         PLACES.put("COPIED", "Copied");
         PLACES.put("PIT STOP", "Pit Stop");
-        PLACES.put("WARNINGS O", "Settings");
+        PLACES.put("WARNINGS O", "Settings"); // the page's old title (WARNINGS ON / OFF)
+        PLACES.put("SETTINGS", "Settings");
         PLACES.put("PROBLEMS FOUND", "Heads-up");
         PLACES.put("HEADS-UP", "Heads-up");
         PLACES.put("CAN'T JOIN", "Join");
@@ -76,7 +77,7 @@ public final class ScreenHelp {
                 + "launch, so it takes a few launches. Nothing is deleted, and every mod comes back at the end.");
         SCREENS.put("Go back", "Puts the modpack back to the last time it started and closed normally. Newer mods are "
                 + "renamed to .disabled, not deleted. Put it back undoes it.");
-        SCREENS.put("Put it back", "Undoes Go back: your newer mods and configs come back, including whatever made the "
+        SCREENS.put("Put it back", "Undoes Go back: your mods return to how they were before Go back, including whatever made the "
                 + "modpack crash.");
         SCREENS.put("Rescue world", "For a world that crashes as soon as it opens. Check Engine copies the world first, "
                 + "then the broken mob or machine is removed the next time the world loads.");
@@ -86,7 +87,8 @@ public final class ScreenHelp {
                 + "world when you open it. A backup first keeps them safe.");
         SCREENS.put("Copied", "The message is on your clipboard. Press Ctrl+V where you ask for help. This screen shows "
                 + "exactly what was copied.");
-        SCREENS.put("Settings", "How often Check Engine speaks up, and whether its button shows on the title screen.");
+        SCREENS.put("Settings", "How often Check Engine speaks up, whether its button shows on the title screen, and whether a window "
+                + "opens before the loading screen.");
         SCREENS.put("Heads-up", "Check Engine found something when the game started. The game still runs. Each line says "
                 + "what it found and how to fix it. Got it hides a warning until it's fixed and comes back.");
         SCREENS.put("Join", "A server refused you, or your mods don't match it. This says what's different and what can "
@@ -114,7 +116,7 @@ public final class ScreenHelp {
     private ScreenHelp() {}
 
     /** The help page when the modpack maker switched Misfire off: a search already running still reaches its screens. */
-    static final String MISFIRE_OFF = "This modpack has the search for the faulty mod switched off. A search that was "
+    static final String MISFIRE_OFF = "This modpack has the search for the bad mod switched off. A search that was "
             + "already running still finishes. For help with a crash, send Copy for help or the help file to the modpack's "
             + "author.";
 

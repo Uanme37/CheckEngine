@@ -62,3 +62,8 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
 }
 sourceSets.main.resources.srcDir generateModMetadata
 legacyForge.ideSyncTask generateModMetadata
+
+// The parts kit's test page and its /cekit opener are for development games only: never in a jar.
+tasks.named('jar') {
+    exclude 'checkengine/devkit/**'
+}

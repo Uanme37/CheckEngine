@@ -1,0 +1,67 @@
+package checkengine.ui;
+
+import checkengine.core.ui.kit.Canvas;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+
+/** The parts kit drawing onto a game screen: filled boxes and text without shadow, in the game's own font. */
+public final class GuiCanvas implements Canvas {
+    private final GuiGraphics g;
+    private final Font font;
+
+    public GuiCanvas(GuiGraphics g, Font font) {
+        this.g = g;
+        this.font = font;
+    }
+
+    @Override
+    public void fill(int x0, int y0, int x1, int y1, int rgb) {
+        g.fill(x0, y0, x1, y1, 0xFF000000 | rgb);
+    }
+
+    @Override
+    public void text(String text, int x, int y, int rgb) {
+        g.drawString(font, text, x, y, 0xFF000000 | rgb, false);
+    }
+
+    @Override
+    public int width(String text) {
+        return font.width(text);
+    }
+
+    @Override
+    public void clip(int x0, int y0, int x1, int y1) {
+        g.enableScissor(x0, y0, x1, y1);
+    }
+
+    @Override
+    public void unclip() {
+        g.disableScissor();
+    }
+
+    /** Measures with the game's font and draws nothing: for laying a screen out before it is drawn. */
+    public static Canvas measuring(Font font) {
+        return new Canvas() {
+            @Override
+            public void fill(int x0, int y0, int x1, int y1, int rgb) {
+            }
+
+            @Override
+            public void text(String text, int x, int y, int rgb) {
+            }
+
+            @Override
+            public int width(String text) {
+                return font.width(text);
+            }
+
+            @Override
+            public void clip(int x0, int y0, int x1, int y1) {
+            }
+
+            @Override
+            public void unclip() {
+            }
+        };
+    }
+}

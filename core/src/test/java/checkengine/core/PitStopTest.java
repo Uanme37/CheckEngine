@@ -65,6 +65,14 @@ class PitStopTest {
     }
 
     @Test
+    void theToastLineHasNoFullStopAndASpaceBeforeTheUnit() {
+        assertEquals("Started 84 s slower than usual", new LaunchHistory.Slower(87_000, 3_000, "").toastText());
+        assertEquals("Started 8.4 s slower than usual", new LaunchHistory.Slower(11_400, 3_000, "").toastText());
+        assertEquals("Started 40 s slower than usual (changed since then: added Create +2 more)",
+                new LaunchHistory.Slower(140_000, 100_000, "added Create +2 more").toastText());
+    }
+
+    @Test
     void historyKeepsTenLaunchesSaysWhatChangedAndNoticesASlowdownOnce() throws Exception {
         Map<String, PackSnapshot.Entry> mods = new TreeMap<>(Map.of(
                 "jade", new PackSnapshot.Entry("Jade", "1.0", "jade.jar")));
@@ -132,6 +140,40 @@ class PitStopTest {
 
     @Test
     void buttonStates() {
+        // the toast's lines carry their kind: nothing reads "Fixed" or "Started" off a sentence
+        java.util.List<checkengine.core.scan.StartNotice.Line> toast = checkengine.core.scan.StartNotice.lines(
+                java.util.List.of("Duplicate mod: Demo Gadgets"), "Started 40 s slower than usual.");
+        assertEquals(java.util.List.of(checkengine.core.scan.StartNotice.Kind.FIXED, checkengine.core.scan.StartNotice.Kind.SLOWER),
+                toast.stream().map(checkengine.core.scan.StartNotice.Line::kind).toList());
+        assertTrue(toast.get(0).text().startsWith("Fixed: duplicate mod (Demo Gadgets)"), toast.get(0).text());
+        assertTrue(checkengine.core.scan.StartNotice.lines(java.util.List.of(), null).isEmpty());
+        // one lamp rule for the title screen button and the MODPACK HEALTH header
+        assertEquals(TitleButtonState.Lamp.GREEN, TitleButtonState.of(161_000, false, 0, 0, false, false).lamp(false));
+        assertEquals(TitleButtonState.Lamp.AMBER, TitleButtonState.of(161_000, false, 2, 0, false, false).lamp(false));
+        assertEquals(2, TitleButtonState.of(161_000, false, 2, 0, false, false).warnings());
+        assertEquals(TitleButtonState.Lamp.GREEN, TitleButtonState.of(161_000, false, 2, 0, false, true).lamp(false), "warnings switched off");
+        assertEquals(0, TitleButtonState.of(161_000, false, 2, 0, false, true).warnings());
+        assertEquals(TitleButtonState.Lamp.AMBER, TitleButtonState.of(246_000, true, 0, 0, false, false).lamp(false));
+        assertEquals(TitleButtonState.Lamp.RED, TitleButtonState.of(161_000, false, 2, 1, false, true).lamp(false));
+        assertEquals(TitleButtonState.Lamp.RED, TitleButtonState.of(161_000, false, 0, 0, true, false).lamp(false));
+        assertEquals(TitleButtonState.Lamp.RED, TitleButtonState.of(161_000, false, 0, 0, false, false).lamp(true));
+        // the words under the header always give the lamp's reason: never "fine" under amber or red
+        assertEquals(TitleButtonState.Says.SLOWER, TitleButtonState.of(246_000, true, 0, 0, false, false).says(false));
+        assertEquals(TitleButtonState.Says.SLOWER, TitleButtonState.of(246_000, true, 3, 0, false, false).says(false));
+        assertEquals(TitleButtonState.Says.SLOWER, TitleButtonState.of(246_000, true, 3, 0, false, true).says(false));
+        assertEquals(TitleButtonState.Says.WARNINGS, TitleButtonState.of(161_000, false, 3, 0, false, false).says(false));
+        assertEquals(TitleButtonState.Says.FINE, TitleButtonState.of(161_000, false, 3, 0, false, true).says(false));
+        assertEquals(TitleButtonState.Says.PROBLEMS, TitleButtonState.of(246_000, true, 3, 1, false, false).says(false));
+        assertEquals(TitleButtonState.Says.CRASHED, TitleButtonState.of(246_000, true, 3, 1, false, false).says(true));
+        assertEquals(TitleButtonState.Says.CRASHED, TitleButtonState.of(161_000, false, 0, 0, true, false).says(false));
+        for (int bits = 0; bits < 64; bits++) {
+            TitleButtonState s = TitleButtonState.of(161_000, (bits & 1) != 0, (bits & 2) != 0 ? 2 : 0, (bits & 4) != 0 ? 1 : 0,
+                    (bits & 8) != 0, (bits & 16) != 0);
+            boolean crashed = (bits & 32) != 0;
+            assertEquals(s.lamp(crashed) == TitleButtonState.Lamp.GREEN, s.says(crashed) == TitleButtonState.Says.FINE, "case " + bits);
+            assertEquals(s.lamp(crashed) == TitleButtonState.Lamp.RED,
+                    s.says(crashed) == TitleButtonState.Says.CRASHED || s.says(crashed) == TitleButtonState.Says.PROBLEMS, "case " + bits);
+        }
         TitleButtonState normal = TitleButtonState.of(161_000, false, 0, 0, false, false);
         assertEquals("2:41", normal.caption());
         assertFalse(normal.alert());
@@ -148,7 +190,7 @@ class PitStopTest {
     }
 
     private static Finding warn(String title) {
-        return new Finding(Finding.Severity.WARNING, "x", title, "", "", List.of());
+        return new Finding(Finding.Severity.WARNING, "x", title, "", "", List.of()).about(title);
     }
 
     @Test
@@ -203,5 +245,26 @@ class PitStopTest {
         Quiet.setTitleButton(folder, true);
         assertTrue(Quiet.titleButton(folder, game));
         assertFalse(Quiet.onlyWhenItBreaks(folder), "the other choice is untouched");
+    }
+
+    /** The one exception to the shared lamp: "Only show problems" calms the title button, not MODPACK HEALTH. */
+    @Test
+    void onlyShowProblemsKeepsTheTitleButtonCalmButModpackHealthStillShowsOpenWarnings() {
+        TitleButtonState quiet = TitleButtonState.of(161_000, false, 2, 0, false, true);
+        // the title screen button: calm
+        assertEquals(TitleButtonState.Lamp.GREEN, quiet.lamp(false));
+        assertFalse(quiet.alert());
+        // MODPACK HEALTH: amber with the count
+        TitleButtonState health = quiet.forHealth(2);
+        assertEquals(TitleButtonState.Lamp.AMBER, health.lamp(false));
+        assertEquals(TitleButtonState.Says.WARNINGS, health.says(false));
+        assertEquals(2, health.warnings());
+        // hidden with Don't show again (none open): green in both
+        assertEquals(TitleButtonState.Lamp.GREEN, quiet.forHealth(0).lamp(false));
+        // with the setting off nothing changes: both amber, the same count
+        TitleButtonState loud = TitleButtonState.of(161_000, false, 2, 0, false, false);
+        assertEquals(loud, loud.forHealth(2));
+        // red still wins
+        assertEquals(TitleButtonState.Lamp.RED, TitleButtonState.of(161_000, false, 2, 1, false, true).forHealth(2).lamp(false));
     }
 }

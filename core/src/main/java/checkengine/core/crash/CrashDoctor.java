@@ -1,5 +1,6 @@
 package checkengine.core.crash;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.model.ModInfo;
 import checkengine.core.model.ModJar;
 import checkengine.core.scan.Changes;
@@ -38,6 +39,10 @@ public final class CrashDoctor {
     private static final java.util.Set<String> NOT_AT_FAULT = java.util.Set.of("knock-on-crash",
             Finding.MISSING_DEPENDENCY);
 
+    /** Never "already removed": the game and its loader. */
+    private static final java.util.Set<String> GAME = java.util.Set.of("minecraft", "neoforge", "forge", "fml", "fml_loader",
+            "javafml", "java");
+
     /** Whether the blamed mod is still the same since the crash (for a crash from before Check Engine). */
     public enum Since { GONE, CHANGED, SAME, UNKNOWN }
 
@@ -59,6 +64,30 @@ public final class CrashDoctor {
         /** The most useful finding: what to show in one line. */
         public Finding main() {
             return explained.findings().get(0);
+        }
+
+        /** The mods this answer blames besides its headline: its suspects and the mod the crash happened in. */
+        public List<String> blamed() {
+            List<String> out = new java.util.ArrayList<>();
+            for (CrashTranslator.Suspect s : explained.suspects()) out.add(s.id());
+            if (culprit != null) out.add(culprit);
+            return out;
+        }
+
+        /** {@link #main()} as a player reads it: mod names instead of the IDs it names. */
+        public Finding main(checkengine.core.scan.ModNames names) {
+            return names.show(main(), blamed());
+        }
+
+        /** The other findings (after the main one), with names. */
+        public List<Finding> others(checkengine.core.scan.ModNames names) {
+            List<Finding> all = explained.findings();
+            return all.subList(1, all.size()).stream().map(f -> names.show(f, List.of())).toList();
+        }
+
+        /** "It happened inside X": the culprit's name when it has one. */
+        public String culprit(checkengine.core.scan.ModNames names) {
+            return culprit == null ? null : names.text(culprit, List.of(culprit), false);
         }
 
         /** The same crash with what changed since the pack last worked (known once the pack scan is done). */
@@ -88,14 +117,64 @@ public final class CrashDoctor {
             return confidence() == CrashTranslator.Confidence.LIKELY || confidence() == CrashTranslator.Confidence.MAYBE;
         }
 
-        /** The heading of the Fix box: "THIS IS IT" (green), "PROBABLY THIS", "MIGHT BE THIS" or "NOT SURE WHAT CAUSED THIS". */
-        public String heading() {
-            return switch (confidence()) {
-                case SURE -> "THIS IS IT";
-                case LIKELY -> "PROBABLY THIS";
-                case MAYBE -> "MIGHT BE THIS";
-                default -> "NOT SURE WHAT CAUSED THIS";
-            };
+        /**
+         * The mod the answer points at, for the line "Likely: X": its first suspect, else the mod the crash happened
+         * in. Null when the answer names no mod, or isn't sure.
+         */
+        public String headline() {
+            if (confidence() == CrashTranslator.Confidence.NOT_SURE) return null;
+            return explained.suspects().isEmpty() ? culprit : explained.suspects().get(0).id();
+        }
+
+        /**
+         * The suspects a screen still has to list under the answer: not the headline mod, and not a mod the answer's
+         * sentence already names (by ID or by name).
+         */
+        public List<CrashTranslator.Suspect> otherSuspects(checkengine.core.scan.ModNames names) {
+            String head = headline();
+            String said = main().title() + " | " + main(names).title();
+            List<CrashTranslator.Suspect> out = new java.util.ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (CrashTranslator.Suspect s : explained.suspects()) {
+                if (s.id().equals(head) || !seen.add(s.id())) continue;
+                if (names(said, s.id()) || names(said, names.text(s.id(), List.of(s.id()), false))) continue;
+                out.add(s);
+            }
+            return out;
+        }
+
+        private static boolean names(String sentence, String mod) {
+            return mod != null && java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(mod)
+                    + "(?![A-Za-z0-9_])", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(sentence).find();
+        }
+
+        /**
+         * The names of the mods this crash points at, as its own report's mod list writes them: for a mod that has
+         * been removed since, so it is not shown by its ID. Empty when the report can't be read.
+         */
+        public java.util.Map<String, String> reportNames() {
+            List<String> ids = new java.util.ArrayList<>(blamed());
+            if (headline() != null) ids.add(headline());
+            try {
+                return CrashLines.namesInReport(Files.readString(file, StandardCharsets.UTF_8), ids);
+            } catch (IOException | RuntimeException e) {
+                return java.util.Map.of();
+            }
+        }
+
+        /**
+         * The mod the answer blames is no longer installed: true only when the scan is known and the mod was a real
+         * mod in the crash report's own mod list (never Minecraft or the loader).
+         */
+        public boolean headlineGone(Report report) {
+            String head = headline();
+            if (head == null || report == null || report.jars().isEmpty() || GAME.contains(head)) return false;
+            for (ModJar j : report.jars()) {
+                if (j.kind() == ModJar.Kind.BROKEN) continue;
+                for (ModInfo m : j.mods()) if (m.modId().equals(head)) return false;
+                for (ModInfo m : j.nestedMods()) if (m.modId().equals(head)) return false;
+            }
+            return reportNames().containsKey(head);
         }
 
         /** For a crash from before Check Engine: is the mod it blamed gone, a different version, or the same? */
@@ -163,10 +242,11 @@ public final class CrashDoctor {
         try {
             if (started != null) {
                 crash = find(gameDir, Long.parseLong(started), state.getProperty("last_shown"));
+                if (crash != null && startedFineSince(checkEngineFolder, crash)) crash = null;
             } else {
                 // First launch with Check Engine: the player may have installed it because the game just crashed.
                 LastCrash before = find(gameDir, System.currentTimeMillis() - BEFORE_INSTALL_WINDOW, null);
-                if (before != null) crash = before.asBeforeInstall();
+                if (before != null && !startedFineSince(checkEngineFolder, before)) crash = before.asBeforeInstall();
             }
         } catch (RuntimeException e) {
             crash = null; // a crash we can't read is no reason to break startup
@@ -186,10 +266,29 @@ public final class CrashDoctor {
         String started = state.getProperty("session_started");
         if (started == null) return null;
         try {
-            return find(gameDir, Long.parseLong(started), state.getProperty("last_shown"));
+            LastCrash crash = find(gameDir, Long.parseLong(started), state.getProperty("last_shown"));
+            return crash != null && startedFineSince(checkEngineFolder, crash) ? null : crash;
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /**
+     * Whether the game reached the title screen and closed fine after this crash (the last good start is newer). Such
+     * a crash doesn't open Crash Help at startup; it stays in the Last crash tab, said honestly, and the header and
+     * the title button stay calm (2026-12-01).
+     */
+    public static boolean startedFineSince(Path checkEngineFolder, LastCrash crash) {
+        long good = lastGoodStart(checkEngineFolder);
+        return crash != null && good >= 0 && modified(crash.file()) < good;
+    }
+
+    /**
+     * When the last launch that worked reached the title screen: the time stored in last-good-launch.properties (the
+     * file's date only for older files without it, since a copy or restore changes the date); -1 when there is none.
+     */
+    public static long lastGoodStart(Path checkEngineFolder) {
+        return checkengine.core.scan.PackSnapshot.startedAt(checkEngineFolder.resolve(checkengine.core.scan.PackSnapshot.FILE));
     }
 
     /** The newest crash report written since {@code sessionStart} that isn't {@code lastShown}, explained. */
@@ -202,13 +301,47 @@ public final class CrashDoctor {
 
     /**
      * Whether the newest crash report is newer than the last launch that started and closed normally: the engine light
-     * stays red until a launch works again. Only reads file dates, so it's safe on the title screen.
+     * stays red until a launch works again. Reads the crash files' dates and the start time stored in the last good
+     * launch's file (small), so it's safe on the title screen.
      */
     public static boolean crashedSinceItWorked(Path gameDir, Path checkEngineFolder) {
-        Path good = checkEngineFolder.resolve("last-good-launch.properties");
-        if (!Files.isRegularFile(good)) return false;
-        long worked = modified(good);
-        return crashFiles(gameDir).stream().anyMatch(p -> modified(p) > worked);
+        long good = lastGoodStart(checkEngineFolder);
+        if (good < 0) return false;
+        Path newest = newestCrashFile(gameDir);
+        return newest != null && modified(newest) > good;
+    }
+
+    /**
+     * The one "latest crash" of the modpack: the newest crash file on disk. The header of MODPACK HEALTH, its Last crash
+     * tab and the title screen button all go by it (2026-12-01), so a crash another crash mod caught while the game
+     * loaded, with the game carrying on, shows everywhere at once. Null when there is none.
+     */
+    public static Path newestCrashFile(Path gameDir) {
+        return crashFiles(gameDir).stream().max(Comparator.comparingLong(CrashDoctor::modified)).orElse(null);
+    }
+
+    /**
+     * The crash-reports folder's modified time (-1 when there is none): it changes when a report is written, so a
+     * screen that watches for new crashes reads only this one date and looks inside only when it changed.
+     */
+    public static long crashFolderStamp(Path gameDir) {
+        Path dir = gameDir.resolve("crash-reports");
+        try {
+            return Files.isDirectory(dir) ? Files.getLastModifiedTime(dir).toMillis() : -1;
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
+    /** {@link #newestCrashFile} explained, for the Last crash tab; null when there is none or it can't be read. */
+    public static LastCrash latest(Path gameDir) {
+        Path newest = newestCrashFile(gameDir);
+        if (newest == null) return null;
+        try {
+            return explain(gameDir, newest);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**
@@ -244,7 +377,10 @@ public final class CrashDoctor {
         String culprit = explained.suspects().isEmpty() ? CrashLines.culprit(text) : explained.suspects().get(0).id();
         List<CrashLines.KeyLine> keys = CrashLines.pick(text);
         // A knock-on crash or a missing mod: the mod in the stack trace isn't the one at fault, so don't point at it.
-        if (NOT_AT_FAULT.contains(explained.findings().get(0).code())) {
+        // The same when the game log shows another mod failed first: the stack is the knock-on, not the cause
+        boolean logFirst = !explained.suspects().isEmpty()
+                && CrashTranslator.FAILED_FIRST.equals(explained.suspects().get(0).reason());
+        if (logFirst || NOT_AT_FAULT.contains(explained.findings().get(0).code())) {
             culprit = null;
             keys = CrashLines.unmarked(keys);
         }
@@ -270,9 +406,34 @@ public final class CrashDoctor {
             throws IOException {
         String log = GameLog.forCrash(gameDir, crash.file());
         if (log == null) return null;
-        log = new checkengine.core.scan.HelpBundle.Redactor(System.getProperty("user.home"), player).apply(log);
+        log = shareable(gameDir, log, player);
         Files.createDirectories(checkEngineFolder);
         return Files.writeString(checkEngineFolder.resolve(LOG_FILE), log, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A copy of a log or report as it may be shared: names removed the one shared way (user folder, player names,
+     * logins, addresses, the modpack's folder name), with "Modpack: name version" as its first line when the modpack
+     * has an info file of its own.
+     */
+    static String shareable(Path gameDir, String text, String player) {
+        String blanked = checkengine.core.scan.HelpBundle.Redactor.forGame(gameDir, player).apply(text);
+        String modpack = checkengine.core.scan.ModpackId.line(gameDir);
+        return modpack == null ? blanked : modpack + "\n\n" + blanked;
+    }
+
+    /** checkengine/crash-report-copy.txt: the crash report with names removed, for when no game log is left. */
+    public static final String REPORT_COPY_FILE = "crash-report-copy.txt";
+
+    /**
+     * A copy of the crash report with the same blanking as the help file (user folder, player names, login tokens,
+     * server and IP addresses). The report in crash-reports/ is left as it is.
+     */
+    public static Path saveReportCopy(LastCrash crash, Path checkEngineFolder, String player) throws IOException {
+        String text = new String(Files.readAllBytes(crash.file()), StandardCharsets.UTF_8); // lenient: reports can hold odd bytes
+        text = shareable(checkEngineFolder.toAbsolutePath().getParent(), text, player);
+        Files.createDirectories(checkEngineFolder);
+        return Files.writeString(checkEngineFolder.resolve(REPORT_COPY_FILE), text, StandardCharsets.UTF_8);
     }
 
     /**
@@ -322,7 +483,7 @@ public final class CrashDoctor {
         try {
             Files.createDirectories(folder);
             try (Writer out = Files.newBufferedWriter(folder.resolve(STATE_FILE), StandardCharsets.UTF_8)) {
-                p.store(out, "Check Engine: Mechanic");
+                PropertiesFile.store(p, out, "Check Engine: Crash Help");
             }
         } catch (IOException ignored) {
             // worst case the same crash is explained twice

@@ -302,7 +302,10 @@ public final class JarReader {
         return new String(b, StandardCharsets.UTF_8);
     }
 
-    private static String describe(Exception e) {
-        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    /** Why a jar can't be read, for the warnings screen: no folder path and no Java error name (2026-12-02). */
+    static String describe(Exception e) {
+        String m = e instanceof java.nio.file.FileSystemException fs && fs.getReason() != null ? fs.getReason() : e.getMessage();
+        if (m == null || m.isBlank()) return "the file is damaged";
+        return m.replaceAll("(?i)[a-z]:[\\\\/][^\\s,;)]*|(?<![\\w.])/(?:Users|home)/[^\\s,;)]*", "the file").strip();
     }
 }

@@ -73,7 +73,7 @@ final class DataScan {
         }, Util.backgroundExecutor()).whenComplete((done, error) -> server.execute(() -> {
             if (error != null) {
                 CheckEngine.LOGGER.error("Check Engine: data scan failed", error);
-                source.sendFailure(Component.literal("Check Engine: scan failed: " + error.getMessage()));
+                source.sendFailure(Component.literal("Check Engine: scan failed: " + checkengine.core.ui.Problem.say(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "scan", error)));
             } else {
                 source.sendSuccess(() -> done, !server.isDedicatedServer());
             }

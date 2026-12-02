@@ -1,5 +1,6 @@
 package checkengine.core.crash;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.scan.Finding;
 import java.io.IOException;
 import java.io.Reader;
@@ -66,6 +67,7 @@ public final class WorldRescue {
      * Returns the backup folder.
      */
     public static Path start(Path gameDir, Path checkEngineFolder, Path world) throws IOException {
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm"));
         Path backup = world.resolveSibling(world.getFileName() + " - backup before rescue " + stamp);
         copyFolder(world, backup);
@@ -86,7 +88,7 @@ public final class WorldRescue {
         p.setProperty("started", LocalDateTime.now().withNano(0).toString());
         Files.createDirectories(checkEngineFolder);
         try (Writer out = Files.newBufferedWriter(checkEngineFolder.resolve(STATE), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine world rescue: removeErroring settings are on for one session");
+            PropertiesFile.store(p, out, "Check Engine world rescue: removeErroring settings are on for one session");
         }
         return backup;
     }

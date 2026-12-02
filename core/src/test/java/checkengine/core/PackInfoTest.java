@@ -14,26 +14,31 @@ class PackInfoTest {
     @TempDir
     Path game;
 
-    /** CurseForge: the pack's name, not the loader's "name" that comes first in the file. */
+    /** CurseForge: the modpack's own name from the manifest part, not the name the launcher shows (the player's). */
     @Test
-    void readsTheCurseForgeInstanceName() throws Exception {
+    void readsTheModpacksNameFromTheManifestNotTheLaunchersName() throws Exception {
         Files.writeString(game.resolve("minecraftinstance.json"), """
                 {"baseModLoader":{"name":"neoforge-21.1.209","forgeVersion":"21.1.209"},
                  "installedAddons":[{"name":"Create","addonID":1}],
-                 "name":"Test Pack","isUnlocked":true}""");
+                 "manifest":{"minecraft":{"version":"1.21.1"},"name":"Test Pack","version":"1.4"},
+                 "name":"Maria Garcia Pack","isUnlocked":true}""");
         PackInfo p = PackInfo.load(game);
         assertEquals("Test Pack", p.name());
         assertEquals("Test Pack", p.headlineName());
         assertNull(p.supportLink());
     }
 
+    /** A profile the player made themselves: the launcher has a name for it, the modpack has no file. No name. */
     @Test
-    void readsPrismsInstanceName() throws Exception {
-        Path instance = game.resolve("My Pack");
+    void neverUsesTheNameTypedIntoALauncher() throws Exception {
+        Files.writeString(game.resolve("minecraftinstance.json"), "{\"name\":\"Maria Garcia Pack\",\"manifest\":null,\"isUnlocked\":true}");
+        assertNull(PackInfo.load(game).name());
+        assertNull(PackInfo.load(game).headlineName());
+        Path instance = game.resolve("Maria Garcia Pack");
         Path dotMinecraft = instance.resolve(".minecraft");
         Files.createDirectories(dotMinecraft);
-        Files.writeString(instance.resolve("instance.cfg"), "InstanceType=OneSix\nname=Sky Factory 9\n");
-        assertEquals("Sky Factory 9", PackInfo.load(dotMinecraft).name());
+        Files.writeString(instance.resolve("instance.cfg"), "InstanceType=OneSix\nname=Maria Garcia Pack\n");
+        assertNull(PackInfo.load(dotMinecraft).name());
     }
 
     /** The pack maker's file wins, and a support link must be a web link. */
@@ -93,5 +98,16 @@ class PackInfoTest {
         PackInfo quiet = PackInfo.load(game);
         assertEquals(java.util.List.of(missing), quiet.visible(java.util.List.of(sameJob, dupe, other, missing)));
         assertTrue(quiet.hidesScreen("settings"));
+    }
+
+    @Test
+    void goBackPutsModsOnlyFirstWhenTheBlamedModChangedUnlessTheMakerChose() throws Exception {
+        assertTrue(PackInfo.goBackConfigsFirst(game, false), "no answer about a changed mod: mods and configs");
+        assertEquals(false, PackInfo.goBackConfigsFirst(game, true), "the blamed mod changed: mods only");
+        java.nio.file.Files.createDirectories(game.resolve("config"));
+        java.nio.file.Files.writeString(game.resolve("config").resolve(PackInfo.FILE), "go_back_configs=true\n");
+        assertTrue(PackInfo.goBackConfigsFirst(game, true), "the modpack maker's choice wins");
+        java.nio.file.Files.writeString(game.resolve("config").resolve(PackInfo.FILE), "go_back_configs=mods\n");
+        assertEquals(false, PackInfo.goBackConfigsFirst(game, false));
     }
 }

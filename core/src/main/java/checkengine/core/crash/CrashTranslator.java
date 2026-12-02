@@ -4,6 +4,7 @@ import checkengine.core.scan.Finding;
 import checkengine.core.scan.HiddenDependencies;
 import checkengine.core.scan.Finding.Severity;
 import checkengine.core.scan.Report;
+import checkengine.core.version.ModVersion;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -15,6 +16,9 @@ import java.util.regex.Pattern;
 
 /** Turns a NeoForge crash report into plain-English findings: what broke, which mod, and what to do. */
 public final class CrashTranslator {
+    /** Kinds of answer that code asks about (never by their sentence). */
+    static final String DIDNT_LOAD = "didnt-load", UNNAMED_LOADING = "unnamed", NO_MOD_NAMED = "no-mod";
+
     /** Modules in stack traces that are never the culprit. */
     static final Set<String> NOT_CULPRITS = Set.of("minecraft", "neoforge", "notenoughcrashes", "fml",
             "fml_loader", "javafml", "mixinextras");
@@ -86,6 +90,10 @@ public final class CrashTranslator {
                               List<Suspect> suspects) {
         public Explanation {
             if (confidence == null) confidence = Confidence.of(findings);
+            if (confidence == Confidence.SURE && findings != null && !findings.isEmpty()
+                    && AT_MOST_LIKELY.contains(findings.get(0).code())) {
+                confidence = Confidence.LIKELY;
+            }
             suspects = suspects == null ? List.of() : List.copyOf(suspects);
         }
 
@@ -97,6 +105,18 @@ public final class CrashTranslator {
         /** The same answer with another confidence word and suspects. */
         public Explanation with(Confidence confidence, List<Suspect> suspects) {
             return new Explanation(description, exception, findings, confidence, suspects);
+        }
+
+        /**
+         * The same answer for reading: "Name (id)" for the mods it names (the main finding also names its suspects).
+         * Codes, how sure and the suspects stay as they are.
+         */
+        public Explanation named(checkengine.core.scan.ModNames names) {
+            if (names == null || findings == null) return this;
+            List<String> blamed = suspects.stream().map(Suspect::id).toList();
+            List<Finding> out = new ArrayList<>();
+            for (int i = 0; i < findings.size(); i++) out.add(names.help(findings.get(i), i == 0 ? blamed : List.of()));
+            return new Explanation(description, exception, out, confidence, suspects);
         }
 
         /** Whether the main finding can be shown as the cause, with its fix. */
@@ -127,6 +147,13 @@ public final class CrashTranslator {
      * How sure Mechanic is. Sure: the report says it outright. Likely: one strong clue names the mod. Maybe: a weak
      * clue, or two clues that disagree. Not sure: no mod to name. Only Sure answers are shown as the cause with a fix.
      */
+    /**
+     * Answer types that are never Sure, only Likely at best (0.25.2): measured on the crash library, fewer than 9 in
+     * 10 of their Sure answers named the right cause.
+     */
+    static final java.util.Set<String> AT_MOST_LIKELY = java.util.Set.of("mod-crashed", "knock-on-crash",
+            "mixin-conflict", "timing-crash", "ticking-crash", "loading-issue", "client-only-on-server");
+
     public enum Confidence {
         SURE("Sure"), LIKELY("Likely"), MAYBE("Maybe"), NOT_SURE("Not sure");
 
@@ -144,8 +171,8 @@ public final class CrashTranslator {
         static Confidence of(List<Finding> findings) {
             if (findings == null || findings.isEmpty()) return NOT_SURE;
             Finding f = findings.get(0);
-            if (f.code().equals("unknown-crash") || f.title().equals("Game crashed")
-                    || f.title().equals("Mod loading problem") || f.title().startsWith("The game crashed outside Java")) {
+            if (f.code().equals("unknown-crash") || f.is(NO_MOD_NAMED) || f.is(UNNAMED_LOADING)
+                    || f.is(NativeCrash.OUTSIDE_JAVA)) {
                 return NOT_SURE;
             }
             // "Crash in X": X's code is on top of the stack, which is a clue, not proof.
@@ -175,6 +202,9 @@ public final class CrashTranslator {
      * the mod that tripped over it next ("Mod 'architectury' is not available"). The mod that failed first goes on
      * top. Returns {@code crash} unchanged when the log names no failed mod, or the report already does.
      */
+    /** A suspect's reason when the game log shows it failed to load before the crash the report has. */
+    public static final String FAILED_FIRST = "failed to load first (game log)";
+
     public static Explanation withLog(Explanation crash, String log) {
         if (log == null) return crash;
         String[] lines = log.replace("\r", "").split("\n");
@@ -189,7 +219,7 @@ public final class CrashTranslator {
         // Only when the report shows a side effect: a mixin conflict or a mod's own crash is already the real story.
         Finding main = crash.findings().isEmpty() ? null : crash.findings().get(0);
         boolean knockOn = main == null || main.code().equals("knock-on-crash") || main.code().equals("crash")
-                || main.title().startsWith("Mod didn't load: ") || main.title().contains(CrashRules.INSTALLED_NOT_READY);
+                || main.is(DIDNT_LOAD) || main.is(CrashRules.NOT_READY);
         // Many mods failing with the same error share one cause (often a broken mixin), not each its own.
         Map<String, Long> sameError = new java.util.HashMap<>();
         failed.values().stream().filter(java.util.Objects::nonNull).forEach(e -> sameError.merge(e, 1L, Long::sum));
@@ -198,6 +228,7 @@ public final class CrashTranslator {
         String said = crash.findings().stream().map(f -> f.title() + " " + f.detail() + " " + f.files())
                 .reduce("", String::concat).toLowerCase(java.util.Locale.ROOT);
         List<Finding> first = new ArrayList<>();
+        List<Suspect> firstMods = new ArrayList<>();
         for (Map.Entry<String, String> f : failed.entrySet()) {
             String id = f.getKey();
             if (said.contains("(" + id + ")") || said.contains(id + "-") || said.contains("mod: " + id)) continue;
@@ -209,11 +240,15 @@ public final class CrashTranslator {
             first.add(new Finding(base.severity(), base.code(), base.title(), base.detail()
                     + "\nThe crash report blames something else, but that's a knock-on: the game log shows " + name
                     + " failed first.", base.fix(), base.files()));
+            firstMods.add(new Suspect(id, name, FAILED_FIRST));
         }
         if (first.isEmpty()) return crash;
         List<Finding> all = new ArrayList<>(first);
         all.addAll(crash.findings());
-        return new Explanation(crash.description(), crash.exception(), all);
+        // The answer is the mod the log shows failing first, so "Likely: X" names that mod, not the library the
+        // knock-on crash happened in (2026-12-02: "Likely: Architectury API" over "CE Test Crash Mod crashed")
+        firstMods.addAll(crash.suspects());
+        return new Explanation(crash.description(), crash.exception(), all, null, firstMods);
     }
 
     /** The error under a log line: the last "Caused by:" of its stack trace, or the first line. */
@@ -258,12 +293,12 @@ public final class CrashTranslator {
             if (actual.equals("[MISSING]")) {
                 issues.add(new Finding(Severity.ERROR, Finding.MISSING_DEPENDENCY, "Missing mod: " + mod,
                         by + " needs " + mod + " (" + wants + "), but it isn't installed.",
-                        "Install " + mod + " (" + wants + "), or remove " + by + ".", List.of()));
+                        "Install " + mod + " (" + wants + "), or remove " + by + ".", List.of()).naming(mod, by));
             } else {
                 issues.add(new Finding(Severity.ERROR, Finding.WRONG_VERSION, "Wrong version of " + mod + " for " + by,
                         by + " needs " + mod + " " + wants + ", but you have " + actual + ".",
                         "Get a version of " + mod + " in that range, or a version of " + by + " that matches "
-                                + actual + ".", List.of()));
+                                + actual + ".", List.of()).naming(mod, by));
             }
         }
         if (issues.isEmpty()) return null;
@@ -371,7 +406,8 @@ public final class CrashTranslator {
             out.add(new Finding(Severity.ERROR, Finding.MISSING_DEPENDENCY,
                     "Missing mod: " + mod + " (" + group.size() + " mods need it)",
                     String.join("\n", group.stream().map(Finding::detail).distinct().toList()),
-                    "Install " + mod + ", or remove the mods that need it.", files));
+                    "Install " + mod + ", or remove the mods that need it.", files).naming(mod)
+                    .naming(group.stream().flatMap(f -> f.mods().stream()).toArray(String[]::new)));
         }
         return out;
     }
@@ -448,7 +484,8 @@ public final class CrashTranslator {
         if ((m = REQUIRES_MISSING.matcher(msg)).find()) {
             return new Finding(Severity.ERROR, Finding.MISSING_DEPENDENCY, "Missing mod: " + m.group(2),
                     m.group(1) + " needs " + m.group(2) + " (" + versionText(m.group(3)) + "), but it isn't installed.",
-                    "Install " + m.group(2) + " (" + versionText(m.group(3)) + "), or remove " + m.group(1) + ".", files);
+                    "Install " + m.group(2) + " (" + versionText(m.group(3)) + "), or remove " + m.group(1) + ".", files)
+                    .naming(m.group(1), m.group(2));
         }
         if ((m = REQUIRES_NEWER.matcher(msg)).find()
                 && (m.group(2).equals("minecraft") || m.group(2).equals("neoforge"))) {
@@ -457,13 +494,21 @@ public final class CrashTranslator {
                     m.group(1) + " is made for " + platform + " " + versionText(m.group(3)) + ", but this modpack has "
                             + m.group(4) + ".",
                     "Get the version of " + m.group(1) + " made for " + platform + " " + m.group(4)
-                            + " (check its Files tab), or remove it.", files);
+                            + " (check its Files tab), or remove it.", files).naming(m.group(1));
+        }
+        if ((m = REQUIRES_NEWER.matcher(msg)).find() && aboveRange(m.group(3), m.group(4))) {
+            // "requires unionlib 10.1.0 or above, and below 10.2.0 / Currently, unionlib is 10.2.6": too new, not old
+            return new Finding(Severity.ERROR, Finding.WRONG_VERSION,
+                    m.group(2) + " is newer than " + m.group(1) + " supports",
+                    m.group(1) + " needs " + m.group(2) + " " + m.group(3) + ", but you have " + m.group(4) + ".",
+                    "Update " + m.group(1) + " to a version that supports " + m.group(2) + " " + m.group(4)
+                            + ", or go back to an older " + m.group(2) + ".", files).naming(m.group(1), m.group(2));
         }
         if ((m = REQUIRES_NEWER.matcher(msg)).find()) {
             return new Finding(Severity.ERROR, Finding.WRONG_VERSION, "Outdated mod: " + m.group(2),
                     m.group(1) + " needs " + m.group(2) + " " + versionText(m.group(3)) + ", but you have "
                             + m.group(4) + ".",
-                    "Update " + m.group(2) + ".", files);
+                    "Update " + m.group(2) + ".", files).naming(m.group(1), m.group(2));
         }
         if ((m = ONLY_SUPPORTS.matcher(msg)).find()) {
             return new Finding(Severity.ERROR, Finding.WRONG_VERSION,
@@ -471,14 +516,15 @@ public final class CrashTranslator {
                     m.group(1) + " only works with " + m.group(2) + " " + m.group(3) + ", but you have "
                             + m.group(4) + ".",
                     "Get a version of " + m.group(2) + " in that range, or update " + m.group(1)
-                            + " to a version that supports " + m.group(2) + " " + m.group(4) + ".", files);
+                            + " to a version that supports " + m.group(2) + " " + m.group(4) + ".", files)
+                    .naming(m.group(1), m.group(2));
         }
         if ((m = INCOMPATIBLE.matcher(msg)).find()) {
             String why = m.group(4) != null ? "\nThe mod author says: " + m.group(4) : "";
             return new Finding(Severity.ERROR, Finding.INCOMPATIBLE_MOD,
                     m.group(1) + " doesn't work with " + m.group(2),
                     m.group(1) + " refuses to load while " + m.group(2) + " " + m.group(3) + " is installed." + why,
-                    "Remove one of them.", files);
+                    "Remove one of them.", files).naming(m.group(1), m.group(2));
         }
         if ((m = CLASS_MISSING.matcher(msg)).find()) {
             String needs = HiddenDependencies.modForClass(m.group(3));
@@ -487,12 +533,12 @@ public final class CrashTranslator {
                         "Hidden missing mod: " + m.group(1) + " uses " + needs,
                         m.group(1) + " uses " + needs + "'s code, but " + needs + " isn't installed. The mod doesn't "
                                 + "list " + needs + " as something it needs, so NeoForge couldn't warn you.",
-                        "Install " + needs + ", or remove " + m.group(1) + ".", files);
+                        "Install " + needs + ", or remove " + m.group(1) + ".", files).naming(needs, m.group(1));
             }
             return new Finding(Severity.ERROR, "loading-issue", m.group(1) + " is missing code it needs",
                     m.group(1) + " tried to use " + m.group(3) + ", which isn't in the modpack. It probably needs another "
                             + "mod that isn't installed, or a different version of one.",
-                    "Check " + m.group(1) + "'s CurseForge page for the mods it needs, or remove it.", files);
+                    "Check " + m.group(1) + "'s CurseForge page for the mods it needs, or remove it.", files).naming(m.group(1));
         }
         if ((m = FORGE_FILE.matcher(msg)).find()) {
             String f = fileName(m.group(1));
@@ -521,7 +567,7 @@ public final class CrashTranslator {
                     updateOrRemove(m.group(1), "its author"), files);
         }
         return new Finding(Severity.ERROR, "loading-issue", "Mod loading problem", msg,
-                files.isEmpty() ? STRIP_MINE_HINT : "Update or remove " + files.get(0) + ".", files);
+                files.isEmpty() ? findHint() : "Update or remove " + files.get(0) + ".", files).kind(UNNAMED_LOADING);
     }
 
     /** "Create (create) encountered an error while dispatching the ... event" / "during the common_setup event phase". */
@@ -582,7 +628,7 @@ public final class CrashTranslator {
             return new Finding(Severity.ERROR, "mod-crashed", "Fabric mod " + m.group(1) + " crashed (through Connector)",
                     m.group(1) + " is a Fabric mod running through Sinytra Connector, and it failed while starting.",
                     "Remove " + m.group(1) + ", or look for a NeoForge version of it. Fabric mods through Connector "
-                            + "don't always work.", files);
+                            + "don't always work.", files).naming(m.group(1));
         }
         if ((m = PARALLEL_CLASS.matcher(msg)).find()) {
             String cls = m.group(1).replace('.', '/');
@@ -592,7 +638,7 @@ public final class CrashTranslator {
                     needs != null ? "A mod needs " + needs + ", which isn't installed" : "A mod is missing code it needs",
                     "While loading, a mod tried to use " + cls + " (from " + pkg + "), which isn't in the modpack.",
                     needs != null ? "Install " + needs + "." : "Install the mod that " + pkg + " belongs to, or update "
-                            + "the mods that need it. " + STRIP_MINE_HINT, files);
+                            + "the mods that need it. " + findHint(), files);
         }
         return null;
     }
@@ -650,19 +696,19 @@ public final class CrashTranslator {
 
     /** For a message to a helper: the button is the player's, so it's no use to them. */
     static String withoutSearchHint(String fix) {
-        return fix == null ? null : fix.replace(STRIP_MINE_HINT, "Check Engine couldn't tell which mod did this.");
+        return fix == null ? null : fix.replace(findHint(), "Check Engine couldn't tell which mod did this.");
     }
 
     /** The fix text when the modpack maker switched Misfire off: no button to point at, so send it to them. */
     public static String withoutMisfire(String fix) {
-        return fix == null ? null : fix.replace(STRIP_MINE_HINT, "Check Engine couldn't tell which mod did this. Send "
+        return fix == null ? null : fix.replace(findHint(), "Check Engine couldn't tell which mod did this. Send "
                 + "Copy for help or the help file to the modpack's author.");
     }
 
-    /** The fix when Mechanic can't name the mod: Misfire finds it by switching mods off. */
-    public static final String STRIP_MINE_HINT = "Check Engine couldn't tell which mod did this, but Misfire can find "
-            + "it: press Misfire (or run Check Pack.bat). About 9 launches on a 400-mod modpack, fewer if you changed "
-            + "mods recently.";
+    /** The fix when Crash Help can't name the mod: Find the Bad Mod finds it by switching mods off. */
+    public static String findHint() {
+        return checkengine.core.text.Lang.get("crash.find.hint", checkengine.core.text.Lang.get("crash.find.rounds"));
+    }
 
     private static final Pattern CLASS_FILE = Pattern.compile("class file version (\\d+)");
     private static final Pattern MC_VERSION = Pattern.compile("^\\s*Minecraft Version: (\\S+)");
@@ -745,7 +791,7 @@ public final class CrashTranslator {
                             + suspectLine,
                     "Check that " + mod + " is installed and matches your Minecraft and NeoForge version. "
                             + "Running Check Engine's scan on the modpack will spot a missing or wrong-version " + mod + ".",
-                    List.of());
+                    List.of()).kind(DIDNT_LOAD).about(mod);
         }
         if (all.contains("Cannot get config value before config is loaded")
                 || (all.contains("KeyMapping") && all.contains("is null"))) {
@@ -754,7 +800,7 @@ public final class CrashTranslator {
                             ? culprit : "this mod") + " tried to use a setting or keybind that never got set up. "
                             + "It's usually not that mod's fault.",
                     "Run Check Engine's scan on the modpack to find missing, duplicate or wrong-version mods and fix "
-                            + "those first. If it finds nothing: " + STRIP_MINE_HINT,
+                            + "those first. If it finds nothing: " + findHint(),
                     List.of());
         }
         if (all.contains("Multiple servers running at once")) {
@@ -819,16 +865,15 @@ public final class CrashTranslator {
                             + (what != null ? ": " + what : "") + (at != null ? " at " + at : "") + "." + where,
                     "Update " + (culprit != null ? culprit : what != null && what.contains(":")
                             ? what.substring(0, what.indexOf(':')) : "the mod that adds it")
-                            + ". To get the world back: Rescue world in Mechanic backs it up and removes just "
-                            + "that one, or remove it yourself with a world editor (MCA Selector, NBTExplorer).",
+                            + ". " + checkengine.core.text.Lang.get("crash.world.rescue_how"),
                     List.of());
         }
         return new Finding(Severity.ERROR, "crash", culprit != null ? "Crash in " + culprit : "Game crashed",
                 "Minecraft crashed with: " + exception + where + suspectLine,
                 culprit != null
                         ? updateOrRemove(culprit, "its issue tracker")
-                        : STRIP_MINE_HINT + " Or send this crash report to the modpack or mod authors.",
-                List.of());
+                        : findHint() + " Or send this crash report to the modpack or mod authors.",
+                List.of()).kind(culprit != null ? null : NO_MOD_NAMED);
     }
 
     /**
@@ -962,6 +1007,28 @@ public final class CrashTranslator {
     }
 
     /** "1.1.3 or above" stays, "any" becomes "any version". */
+    /** The top of a range as the loader writes it: "..., and below 10.2.0" or "1.4 or below". */
+    private static final Pattern RANGE_BELOW = Pattern.compile("(?:^|\\band )below (\\S+?),?$");
+    private static final Pattern RANGE_OR_BELOW = Pattern.compile("(?:^|\\band )(\\S+?) or below,?$");
+
+    /** Whether {@code installed} is past the top of {@code range}: the mod asking needs an older version. */
+    static boolean aboveRange(String range, String installed) {
+        if (range == null || installed == null) return false;
+        String r = range.strip();
+        Matcher top;
+        try {
+            if ((top = RANGE_BELOW.matcher(r)).find()) {
+                return ModVersion.parse(installed).compareTo(ModVersion.parse(top.group(1))) >= 0;
+            }
+            if ((top = RANGE_OR_BELOW.matcher(r)).find()) {
+                return ModVersion.parse(installed).compareTo(ModVersion.parse(top.group(1))) > 0;
+            }
+        } catch (RuntimeException e) {
+            return false; // a version CE can't read: keep the old answer
+        }
+        return false;
+    }
+
     private static String versionText(String range) {
         return range.equals("any") || range.matches("0(\\.0)* or above") ? "any version" : range;
     }

@@ -82,11 +82,11 @@ public final class PackScanner {
                 case BROKEN -> findings.add(new Finding(Severity.ERROR, Finding.BROKEN_JAR,
                         "Broken file: " + jar.fileName(),
                         "This jar can't be opened (" + jar.error() + "). It's probably a half-finished download.",
-                        "Delete it and download the mod again.", List.of(jar.fileName())));
+                        "Delete it and download the mod again.", List.of(jar.fileName())).about(jar.fileName()));
                 case UNKNOWN -> findings.add(new Finding(Severity.WARNING, Finding.NOT_A_MOD,
                         "Not a mod: " + jar.fileName(),
                         "This jar has no mod info in it, so " + loader + " will ignore it or refuse to start.",
-                        "Remove it unless you know a mod needs it there.", List.of(jar.fileName())));
+                        "Remove it unless you know a mod needs it there.", List.of(jar.fileName())).about(jar.fileName()));
                 case FABRIC -> {
                     if (hasConnector) {
                         loaded.add(jar);
@@ -94,7 +94,7 @@ public final class PackScanner {
                         findings.add(new Finding(Severity.ERROR, Finding.WRONG_LOADER,
                                 "Fabric mod in a " + loader + " modpack: " + displayName(jar),
                                 "This is a Fabric mod. " + loader + " can't load it on its own.",
-                                "Swap it for the " + loader + " version, or remove it.", List.of(jar.fileName())));
+                                "Swap it for the " + loader + " version, or remove it.", List.of(jar.fileName())).about(jar.fileName()));
                     }
                 }
                 case FORGE -> {
@@ -106,7 +106,7 @@ public final class PackScanner {
                                 "This is a Forge mod (or an old NeoForge one). NeoForge for Minecraft 1.20.5 and "
                                         + "newer won't load it.",
                                 "Swap it for the NeoForge version for your Minecraft version, or remove it.",
-                                List.of(jar.fileName())));
+                                List.of(jar.fileName())).about(jar.fileName()));
                     }
                 }
                 case NEOFORGE -> {
@@ -120,7 +120,7 @@ public final class PackScanner {
                                         : "older") + " " + loader + ", which can't load it.",
                                 "Swap it for the " + loader + " " + (options.minecraftVersion() != null
                                         ? options.minecraftVersion() + " " : "") + "version, or remove it.",
-                                List.of(jar.fileName())));
+                                List.of(jar.fileName())).about(jar.fileName()));
                     }
                 }
                 case LIBRARY -> loaded.add(jar); // declares no mods itself, but may bundle some
@@ -130,14 +130,14 @@ public final class PackScanner {
                         "Can't read mod info: " + jar.fileName(),
                         "Check Engine couldn't read this mod's info file (" + jar.error() + "), so it wasn't checked. "
                                 + loader + " may refuse to load it too.",
-                        "Check for an updated version of the mod.", List.of(jar.fileName())));
+                        "Check for an updated version of the mod.", List.of(jar.fileName())).about(jar.fileName()));
             }
         }
         for (String zip : strayZips) {
             findings.add(new Finding(Severity.WARNING, Finding.STRAY_FILE, "Zip file in mods folder: " + zip,
                     "Mods are .jar files. A .zip here is usually a resource pack, shader or modpack put in the "
                             + "wrong folder, and it won't load.",
-                    "Move it to resourcepacks/ or shaderpacks/, or remove it.", List.of(zip)));
+                    "Move it to resourcepacks/ or shaderpacks/, or remove it.", List.of(zip)).about(zip));
         }
 
         // modId -> every top-level jar that declares it
@@ -217,7 +217,8 @@ public final class PackScanner {
                     j.fileName() + " is made for Java " + j.java() + ", but this modpack runs on Java " + java
                             + ". It can't load, so the game will crash.",
                     "Use the version of " + j.mods().get(0).name() + " made for this Minecraft, or set the launcher "
-                            + "to Java " + j.java() + " if this Minecraft supports it.", List.of(j.fileName())));
+                            + "to Java " + j.java() + " if this Minecraft supports it.", List.of(j.fileName()))
+                    .about(j.mods().get(0).modId()));
         }
     }
 
@@ -292,7 +293,7 @@ public final class PackScanner {
             findings.add(new Finding(Severity.WARNING, Finding.DUPLICATE_MOD,
                     "Duplicate mod: " + sorted.get(0).mod.name(), detail.toString(),
                     "Keep " + sorted.get(0).jar.fileName() + " (the newest) and remove the others.",
-                    sorted.stream().map(p -> p.jar.fileName()).toList()));
+                    sorted.stream().map(p -> p.jar.fileName()).toList()).about(e.getKey()));
         }
     }
 
@@ -360,7 +361,7 @@ public final class PackScanner {
                     needs.size() == 1
                             ? "Install " + depId + ", or remove " + needs.get(0).who.mod.name() + "."
                             : "Install " + depId + ", or remove the mods that need it.",
-                    needs.stream().map(n -> n.who.jar.fileName()).distinct().toList()));
+                    needs.stream().map(n -> n.who.jar.fileName()).distinct().toList()).about(depId));
         }
     }
 
@@ -490,7 +491,7 @@ public final class PackScanner {
                 : "Update " + have.name + " (or use a version of " + who.mod.name() + " that matches it).";
         return new Finding(Severity.ERROR, Finding.WRONG_VERSION,
                 "Wrong version: " + who.mod.name() + " needs " + have.name + " " + dep.versionRange().describe(),
-                detail.toString(), fix, List.copyOf(files));
+                detail.toString(), fix, List.copyOf(files)).about(who.mod.modId() + "+" + dep.modId());
     }
 
     private static Finding incompatible(Provider who, Dependency dep, Installed have, Severity severity) {
@@ -505,7 +506,7 @@ public final class PackScanner {
         return new Finding(severity, hard ? Finding.INCOMPATIBLE_MOD : Finding.DISCOURAGED_MOD,
                 (hard ? "Incompatible mods: " : "Not recommended together: ") + who.mod.name() + " + " + have.name,
                 detail.toString(), "Remove one of them" + (hard ? "." : ", or keep both if it works for you."),
-                List.copyOf(files));
+                List.copyOf(files)).about(who.mod.modId() + "+" + dep.modId());
     }
 
     private static void checkClientOnly(Map<String, List<Provider>> topLevel, ScanOptions options,
@@ -519,7 +520,8 @@ public final class PackScanner {
                         "Client-only mod on the server: " + p.mod.name(),
                         p.mod.name() + " looks client-only (" + why + "). On a server it does nothing at best "
                                 + "and crashes it at worst.",
-                        "Remove it from the server's mods folder. Players keep it.", List.of(p.jar.fileName())));
+                        "Remove it from the server's mods folder. Players keep it.", List.of(p.jar.fileName()))
+                        .about(p.mod.modId()));
             }
         }
     }

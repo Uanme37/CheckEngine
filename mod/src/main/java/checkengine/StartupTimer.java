@@ -4,7 +4,6 @@ import checkengine.core.scan.StartupTimes;
 import java.lang.management.ManagementFactory;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
@@ -34,9 +33,9 @@ public final class StartupTimer {
         try {
             long now = System.currentTimeMillis();
             long loaded = loadCompleteAt > 0 ? loadCompleteAt : now;
-            StartupTimes.Data data = new StartupTimes.Data(now - JVM_START, modsStartedAt - JVM_START,
-                    loaded - modsStartedAt, now - loaded, List.of(),
-                    LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES).toString());
+            // without the time the window before loading stood open: the player was reading, the game wasn't starting
+            StartupTimes.Data data = StartupTimes.measured(JVM_START, modsStartedAt, loaded, now,
+                    StartupTimes.windowOpenMs(), LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES).toString());
             StartupTimes.save(BootCheck.outputFolder(), data, server);
             checkengine.core.scan.CostClock.save(BootCheck.outputFolder());
             CheckEngine.LOGGER.info("{}", checkengine.core.scan.CostClock.summary());

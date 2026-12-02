@@ -1,6 +1,6 @@
 package checkengine.client;
 
-import checkengine.ui.DashScreen;
+import checkengine.ui.CardScreen;
 import checkengine.BootCheck;
 import checkengine.CheckEngine;
 import checkengine.core.scan.Finding;
@@ -34,41 +34,21 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.gui.ModMismatchDisconnectedScreen;
 
 /** Replaces NeoForge's "mod mismatch" kick screen with which mods to add, remove or update. */
-public final class JoinMismatchScreen extends DashScreen {
+public final class JoinMismatchScreen extends CardScreen {
     private static final String KEY = "neoforge.network.negotiation.failure.";
 
     private JoinMismatchScreen(ModMismatchDisconnectedScreen original, Screen back, List<Finding> findings,
                                List<Failure> failures) {
-        super(RED, "CAN'T JOIN: MODS DON'T MATCH", null, null, sections(findings), buttons(original, back, failures),
-                () -> Minecraft.getInstance().setScreen(back));
-    }
-
-    /** What to add, remove or update, each with its fix. */
-    private static List<Section> sections(List<Finding> findings) {
-        List<Line> lines = new ArrayList<>();
-        for (Finding f : findings.subList(0, Math.min(10, findings.size()))) {
-            lines.add(Line.strong(f.title()));
-            if (f.fix() != null && !f.fix().isBlank()) lines.add(Line.dim(f.fix()));
-        }
-        if (findings.size() > 10) lines.add(Line.dim("...and " + (findings.size() - 10) + " more in the report"));
-        return List.of(new Section("YOUR MODS VS THE SERVER'S", RED, "!", lines));
-    }
-
-    private static List<Btn> buttons(ModMismatchDisconnectedScreen original, Screen back, List<Failure> failures) {
-        List<Btn> out = new ArrayList<>();
-        if (failures.stream().anyMatch(f -> f.kind() != Kind.OTHER)) {
-            out.add(new Btn("Fix it", () -> JoinFixScreens.start(failures, back), true,
-                    "Switches off mods the server doesn't have, and opens Modrinth for the versions you need to"
-                            + " download. Nothing is deleted, and Undo puts it all back."));
-        }
-        out.addAll(List.of(
-                new Btn("Continue", () -> Minecraft.getInstance().setScreen(back), out.isEmpty()),
-                new Btn("Open mods folder", () -> Util.getPlatform().openFile(FMLPaths.MODSDIR.get().toFile()), false),
-                new Btn("Open report", () -> Util.getPlatform().openFile(reportFile().toFile()), false,
-                        "The full list in a text file."),
-                new Btn("Details", () -> Minecraft.getInstance().setScreen(original), false,
-                        "The loader's own list of the channels that didn't match.")));
-        return out;
+        // The card itself is JoinPages.mismatch, the same on every game version; this class reads the loader's screen.
+        super(JoinPages.mismatchTitle(), (tab, dropped) -> JoinPages.mismatch(findings,
+                failures.stream().anyMatch(f -> f.kind() != Kind.OTHER)), () -> Minecraft.getInstance().setScreen(back));
+        on("close", () -> Minecraft.getInstance().setScreen(back));
+        // Switches off mods the server doesn't have and opens the pages of the ones to download; Undo puts it back
+        on("fix", () -> JoinFixScreens.start(failures, back));
+        on("mods", () -> Util.getPlatform().openFile(FMLPaths.MODSDIR.get().toFile()));
+        on("report", () -> Util.getPlatform().openFile(reportFile().toFile()));
+        // the loader's own list of the channels that didn't match
+        on("details", () -> Minecraft.getInstance().setScreen(original));
     }
 
     static Path reportFile() {
@@ -111,9 +91,15 @@ public final class JoinMismatchScreen extends DashScreen {
     /** NeoForge's reason is a translation key; it may be wrapped in "Channel of mod X failed: ...". */
     private static Failure failure(String channel, Component reason) {
         Component inner = reason;
+        String name = null;
         if (reason.getContents() instanceof TranslatableContents t && t.getKey().equals(KEY + "mod")
                 && t.getArgs().length > 1 && t.getArgs()[1] instanceof Component c) {
             inner = c;
+            // The mod's name as NeoForge shows it ("CE Server Only"): a mod the player lacks has no name here
+            // otherwise, and the card would show its ID (2026-12-02)
+            Object n = t.getArgs()[0];
+            String s = n instanceof Component nc ? nc.getString() : n == null ? null : n.toString();
+            if (s != null && !s.isBlank()) name = s.strip();
         }
         String key = inner.getContents() instanceof TranslatableContents t ? t.getKey() : "";
         Kind kind;
@@ -121,6 +107,6 @@ public final class JoinMismatchScreen extends DashScreen {
         else if (key.equals(KEY + "missing.client.server")) kind = Kind.MISSING_ON_SERVER;
         else if (key.startsWith(KEY + "flow.") || key.startsWith(KEY + "version.")) kind = Kind.DIFFERENT;
         else kind = Kind.OTHER;
-        return new Failure(channel, kind, inner.getString());
+        return new Failure(channel, kind, inner.getString(), name, null);
     }
 }

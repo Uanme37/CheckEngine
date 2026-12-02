@@ -16,10 +16,10 @@ public final class IssueText {
 
     private IssueText() {}
 
-    /** On the loader's error screen during a Misfire round, instead of advice about mods switched off on purpose. */
-    public static final String STRIP_MINE_ROUND = "§6§lCheck Engine Misfire:§r this is a test round, with some mods "
-            + "switched off on purpose, so this error is expected.\n§aWhat to do:§r close the game and press Play. "
-            + "Check Engine sets up the next round by itself.";
+    /** On the loader's error screen during a Find the Bad Mod round, instead of advice about mods switched off on purpose. */
+    public static String findRound() {
+        return checkengine.core.text.Lang.get("find.round.loader_screen");
+    }
 
     /** Something that stops the pack from loading: what, why, and the fix. */
     public static String problem(Finding f) {
@@ -34,13 +34,20 @@ public final class IssueText {
      * same words as the Check Engine window. The last one says where the full report is.
      */
     public static List<String> problems(List<RootProblem> roots) {
+        return problems(roots, null);
+    }
+
+    /** The same; a mod removed since the modpack last worked is called what its own jar called it. */
+    public static List<String> problems(List<RootProblem> roots, Changes changes) {
+        ModNames names = ModNames.NONE.remembering(changes);
         List<String> out = new ArrayList<>();
         for (int i = 0; i < roots.size(); i++) {
             RootProblem r = roots.get(i);
             int stopped = r.affected().size();
-            String line = "§c§lCheck Engine:§r §e" + r.title() + "§r"
+            // a missing library by its name too, same as the Check Engine window
+            String line = "§c§lCheck Engine:§r §e" + names.title(r.title()) + "§r"
                     + (stopped > 0 ? " §7(" + stopped + (stopped == 1 ? " mod can't load)" : " mods can't load)") + "§r" : "")
-                    + (r.fix() == null ? "" : "\n§aFix:§r " + r.fix());
+                    + (r.fix() == null ? "" : "\n§aFix:§r " + names.with(r.title(), r.fix()));
             out.add(i == roots.size() - 1 ? line + "\n" + REPORT_HINT : line);
         }
         return out;

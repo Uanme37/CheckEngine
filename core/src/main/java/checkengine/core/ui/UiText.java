@@ -8,7 +8,8 @@ import java.util.Locale;
 /** The words every screen shares: headings in sentence case, one way to write a date, one word per way to close. */
 public final class UiText {
     /** Names that keep their capitals inside a sentence. */
-    private static final List<String> NAMES = List.of("Misfire", "Mechanic", "Check Engine", "CurseForge", "Pit Stop");
+    private static final List<String> NAMES = List.of("Find the Bad Mod", "Find the Bad Config", "Crash Help", "Modpack Health", "Misfire", "Mechanic",
+            "Check Engine", "CurseForge", "Pit Stop");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH);
     private static final DateTimeFormatter READ = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     /** The only words that close a screen; they always sit far right. */
@@ -55,7 +56,7 @@ public final class UiText {
 
     /** The Help menu's row for the pack maker's link: "Demo Modpack's Discord", or a plain name for any other page. */
     public static String helpLinkLabel(String packName, String link) {
-        String owner = packName == null ? "This modpack" : packName;
+        String owner = packName == null ? "The modpack" : packName;
         return owner + "'s " + (link.toLowerCase(Locale.ROOT).contains("discord") ? "Discord" : "help page");
     }
 

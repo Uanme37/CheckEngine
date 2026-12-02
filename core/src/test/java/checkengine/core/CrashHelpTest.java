@@ -216,4 +216,29 @@ class CrashHelpTest {
         assertTrue(msg.contains("Minecraft 1.21.1 | NeoForge 21.1.209"), msg);
         assertFalse(msg.contains("26.1.2"), msg);
     }
+
+    /** Build 16: a blamed mod that has been removed since keeps its name (from the crash report), never its ID. */
+    @Test
+    void aRemovedModIsNamedFromTheCrashReport() throws IOException {
+        crash("crash-2026-10-20_18.02.11-client.txt", RUNTIME, 60_000);
+        LastCrash c = CrashDoctor.latest(game);
+        assertNotNull(c);
+        assertEquals("coolbags", c.headline());
+        assertEquals("Cool Bags", c.reportNames().get("coolbags"));
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(pack(null, null)).rememberingNames(c.reportNames());
+        assertEquals("Cool Bags", names.shown("coolbags"));
+        String fix = c.main(names).fix();
+        if (fix != null) assertFalse(java.util.regex.Pattern.compile("\\bcoolbags\\b").matcher(fix).find(), fix);
+    }
+
+    /** Build 16: "already removed" only when the scan is known and the mod is really gone. */
+    @Test
+    void theBlamedModCountsAsGoneOnlyWhenItIsNotInstalled() throws IOException {
+        crash("crash-2026-10-20_18.02.11-client.txt", RUNTIME, 60_000);
+        LastCrash c = CrashDoctor.latest(game);
+        assertTrue(c.headlineGone(pack(null, null)));
+        assertFalse(c.headlineGone(pack("coolbags", "2.1.0")));
+        assertFalse(c.headlineGone(pack("coolbags", "2.2.0")), "a newer version is still installed");
+        assertFalse(c.headlineGone(null), "scan not ready: never claim it's gone");
+    }
 }

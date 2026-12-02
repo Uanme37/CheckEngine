@@ -28,7 +28,7 @@ public final class StripMineHelper {
         preloadCore();
         try {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> onExit(gameDir, modsFolder, checkEngineFolder),
-                    "Check Engine Misfire"));
+                    "Check Engine Find the Bad Mod"));
             log(checkEngineFolder, "next round is set up when this game closes");
             return true;
         } catch (RuntimeException e) { // already shutting down

@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import checkengine.core.model.ModInfo;
 import checkengine.core.model.ModJar;
 import java.io.IOException;
@@ -22,7 +23,7 @@ import java.util.zip.ZipOutputStream;
 /**
  * One zip with everything a helper needs: Check Engine's reports, the mod list, the latest log and the newest crash
  * report. Personal bits are blanked out first: the Windows user folder, player names, server addresses and IP addresses.
- * Saved as checkengine/CheckEngine-help-<date>.zip, ready to drag into Discord or attach to an issue.
+ * Saved as checkengine/CheckEngine-help-<date>.zip, ready to share wherever the player asks for help.
  */
 public final class HelpBundle {
     /** The tail of a log is what matters; very long logs are cut from the front. */
@@ -98,7 +99,7 @@ public final class HelpBundle {
         Path out = gameDir.resolve("checkengine").resolve("CheckEngine-help-"
                 + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm")) + ".zip");
         Files.createDirectories(out.getParent());
-        Redactor redact = new Redactor(System.getProperty("user.home"), player);
+        Redactor redact = Redactor.forGame(gameDir, player);
         // Learn every name first, so the files written before the log (README, reports) lose it too.
         Path ceFolder = gameDir.resolve("checkengine");
         Path newest = newestCrash(gameDir);
@@ -134,34 +135,21 @@ public final class HelpBundle {
             Path crash = newest;
             if (crash != null) {
                 copy(zip, crash, "crash-reports/" + crash.getFileName(), redact);
-                suggestFix(zip, crash, redact);
+                // no suggest-this-fix.txt any more (2026-12-02): it named a site to send it to, and the player
+                // decides where to share
             }
             copy(zip, gameDir.resolve("config").resolve("fml.toml"), "config/fml.toml", redact);
         }
         return out;
     }
 
-    /** A ready-made crash library suggestion: if someone finds the fix, this is what the list entry needs. */
-    private static void suggestFix(ZipOutputStream zip, Path crash, Redactor redact) {
-        try {
-            String sig = checkengine.core.crash.KnownCrashes.signature(
-                    Files.readString(crash, StandardCharsets.UTF_8));
-            if (sig.isEmpty()) return;
-            put(zip, "suggest-this-fix.txt", redact.apply("""
-                    Found the fix for this crash? Add it to the Check Engine crash library so it helps the next
-                    player: open an issue at https://github.com/Uanme37/CheckEngine/issues with this text and the fix
-                    that worked.
-
-                    """ + sig + "\n"));
-        } catch (IOException | RuntimeException ignored) {
-            // the help file is still useful without it
-        }
-    }
-
     private static String readme(Path gameDir, Report report) {
         StringBuilder sb = new StringBuilder("Check Engine help file\n");
         sb.append("Made: ").append(LocalDateTime.now().withNano(0).toString().replace('T', ' ')).append('\n');
         sb.append("Modpack folder: ").append(gameDir.toAbsolutePath()).append('\n');
+        // which modpack it is, from the modpack's own info file (the folder's name is blanked: players choose it)
+        String modpack = ModpackId.line(gameDir);
+        if (modpack != null) sb.append(modpack).append('\n');
         sb.append("Java: ").append(System.getProperty("java.version")).append(", OS: ")
                 .append(System.getProperty("os.name")).append('\n');
         if (report != null) {
@@ -209,6 +197,8 @@ public final class HelpBundle {
     private static void copy(ZipOutputStream zip, Path file, String name, Redactor redact) throws IOException {
         if (!Files.isRegularFile(file)) return;
         String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        // Files written before 0.25.2 still start with Java's date line, which has the time zone in it
+        if (name.endsWith(".properties")) text = PropertiesFile.withoutDateLine(text);
         if (text.length() > MAX_LOG_CHARS) {
             text = "[... start cut off, the file was too big ...]\n" + text.substring(text.length() - MAX_LOG_CHARS);
         }
@@ -231,6 +221,53 @@ public final class HelpBundle {
         private final String user;
         private final Set<String> names = new LinkedHashSet<>();
         private Pattern namePattern;
+        /** The modpack's folder name as it can stand in a path (plain, and the ways a web-style path writes it). */
+        private final List<Pattern> folders = new java.util.ArrayList<>();
+
+        /** What a path shows in place of the modpack's folder name. */
+        public static final String MODPACK_FOLDER = "<modpack folder>";
+
+        /**
+         * THE way to remove names for anything made to be shared (Copy for help, the help file, every copy of a log
+         * or a report): the user folder and player names as always, and the modpack's folder name wherever it stands
+         * in a path. Players name that folder themselves, sometimes after themselves.
+         *
+         * @param gameDir the game folder (the one with mods/ in it), or null when it isn't known
+         */
+        public static Redactor forGame(Path gameDir, String player) {
+            Redactor r = new Redactor(System.getProperty("user.home"), player);
+            if (gameDir == null) return r;
+            Path dir = gameDir.toAbsolutePath().normalize();
+            String name = dir.getFileName() == null ? null : dir.getFileName().toString();
+            if (name != null && (name.equals(".minecraft") || name.equals("minecraft"))) {
+                // Prism / MultiMC: the folder the player named is one up, next to instance.cfg. A plain
+                // .minecraft (the game's own launcher) has no folder name of the player's.
+                Path up = dir.getParent();
+                name = up != null && up.getFileName() != null && (Files.isRegularFile(up.resolve("instance.cfg"))
+                        || Files.isRegularFile(up.resolve("mmc-pack.json"))) ? up.getFileName().toString() : null;
+            }
+            return r.folder(name);
+        }
+
+        /** Blanks this folder name wherever it is one whole part of a path. */
+        public Redactor folder(String name) {
+            if (name == null || name.isBlank()) return this;
+            Set<String> ways = new LinkedHashSet<>();
+            ways.add(name);
+            ways.add(name.replace(" ", "%20"));
+            try {
+                ways.add(new java.net.URI(null, null, "/" + name, null).getRawPath().substring(1));
+            } catch (java.net.URISyntaxException | RuntimeException e) {
+                // the plain spelling is enough
+            }
+            for (String w : ways) {
+                // after a slash; then a slash, the end of the line, or what ends a path in a sentence
+                folders.add(Pattern.compile("(?<=[\\\\/])" + Pattern.quote(w)
+                        + "(?=[\\\\/]|$|[\\s\"'<>|,;:)\\]!#]|%23|\\.(?:\\s|$))",
+                        Pattern.CASE_INSENSITIVE | Pattern.MULTILINE));
+            }
+            return this;
+        }
 
         public Redactor(String home) {
             this(home, null);
@@ -261,6 +298,7 @@ public final class HelpBundle {
         public String apply(String text) {
             learn(text);
             String t = text;
+            for (Pattern f : folders) t = f.matcher(t).replaceAll(Matcher.quoteReplacement(MODPACK_FOLDER));
             if (home != null) {
                 t = t.replace(home, "<home>").replace(home.replace('\\', '/'), "<home>");
             }

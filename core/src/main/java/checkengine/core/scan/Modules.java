@@ -18,7 +18,7 @@ public final class Modules {
         IGNITION("ignition", "windows before the game loads, startup warnings"),
         MECHANIC("mechanic", "the crash screen"),
         PIT_PASS("pit_pass", "server join help"),
-        MISFIRE("misfire", "the search for the faulty mod"),
+        MISFIRE("misfire", "the search for the bad mod"),
         SCRAPYARD("scrapyard", "warnings before a world loses a mod"),
         PIT_CREW("pit_crew", "modpack maker scans, update notes");
 

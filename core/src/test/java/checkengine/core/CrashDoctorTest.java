@@ -1,6 +1,7 @@
 package checkengine.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,10 +10,12 @@ import checkengine.core.crash.CrashDoctor;
 import checkengine.core.crash.CrashDoctor.LastCrash;
 import checkengine.core.crash.CrashHelp;
 import checkengine.core.crash.CrashTranslator;
+import checkengine.core.scan.Finding;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -45,6 +48,156 @@ class CrashDoctorTest {
         Path f = Files.writeString(dir.resolve(name), CRASH);
         Files.setLastModifiedTime(f, FileTime.fromMillis(System.currentTimeMillis() - ageMillis));
         return f;
+    }
+
+    /**
+     * Build 12, launch 3 in a big modpack: a crash an hour ago was shown; the modpack then worked; this launch a texture
+     * crash happened while the game loaded, another crash mod caught it and the game went on to the title screen. The
+     * header, the Last crash tab and the title button must all go by that newest crash (2026-12-01).
+     */
+    @Test
+    void aCrashCaughtWhileLoadingIsTheLatestCrashEverywhere() throws IOException {
+        assertNull(CrashDoctor.checkAndStartSession(game, ce())); // first launch with Check Engine
+        Path old = crash("crash-2026-12-01_16.42.00-client.txt", 0);
+        Files.setLastModifiedTime(old, FileTime.fromMillis(System.currentTimeMillis() - 3_600_000));
+        assertNull(CrashDoctor.checkAndStartSession(game, ce())); // older than this session's start: none to explain
+        // the modpack worked after that crash
+        Files.createDirectories(ce());
+        Path good = Files.writeString(ce().resolve("last-good-launch.properties"), "loader=21.1.251\n");
+        Files.setLastModifiedTime(good, FileTime.fromMillis(System.currentTimeMillis() - 120_000));
+        assertFalse(CrashDoctor.crashedSinceItWorked(game, ce()));
+        // this launch: caught while loading, the game carried on; the report is on disk at once
+        Path caught = Files.writeString(game.resolve("crash-reports").resolve("crash-2026-12-01_18.39.05-client.txt"), """
+                ---- Minecraft Crash Report ----
+                Time: 2026-12-01 18:39:05
+                Description: Unexpected error
+
+                java.lang.ArrayIndexOutOfBoundsException: Index 1 out of bounds for length 1
+                	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.renderer.texture.SpriteContents.upload(SpriteContents.java:131)
+                	at TRANSFORMER/demotracks@0.2.1/demo.tracks.SpriteManager.renderTick(SpriteManager.java:82)
+
+                -- System Details --
+                """);
+        Files.setLastModifiedTime(caught, FileTime.fromMillis(System.currentTimeMillis() - 40_000));
+
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()), "the header: crashed since it last worked");
+        assertEquals(caught, CrashDoctor.newestCrashFile(game));
+        LastCrash tab = CrashDoctor.latest(game);
+        assertNotNull(tab, "the Last crash tab has it");
+        assertEquals(caught, tab.file(), "the Last crash tab shows the same crash as the header, not the older one");
+        // the title button, with Only show problems on and nothing else open: red with "!"
+        checkengine.core.scan.TitleButtonState button = checkengine.core.scan.TitleButtonState.of(92_000, false, 0, 0, false, true);
+        assertEquals(checkengine.core.scan.TitleButtonState.Lamp.RED, button.lamp(true));
+        assertTrue(button.showsAlert(true), "a crash is never calm");
+        assertFalse(button.showsAlert(false));
+        assertEquals(checkengine.core.scan.TitleButtonState.Lamp.GREEN, button.lamp(false));
+    }
+
+    /** The last good start, saved the way the title screen saves it: the start time inside the file. */
+    private Path goodStart(long startedMillis) throws IOException {
+        checkengine.core.scan.PackSnapshot snap = new checkengine.core.scan.PackSnapshot("2026-12-01T18:55", "1.21.1",
+                "21.1.251", new java.util.TreeMap<>());
+        snap.save(ce(), checkengine.core.scan.PackSnapshot.FILE, startedMillis);
+        Path file = ce().resolve(checkengine.core.scan.PackSnapshot.FILE);
+        Files.setLastModifiedTime(file, FileTime.fromMillis(startedMillis));
+        return file;
+    }
+
+    /**
+     * 2026-12-01: a crash older than the last good start does not open Crash Help at startup; it stays in the Last
+     * crash tab, said honestly, and the header and the title button stay calm. Both orders.
+     */
+    @Test
+    void aCrashBeforeTheLastGoodStartStaysQuietAndOneAfterItShows() throws IOException {
+        assertNull(CrashDoctor.checkAndStartSession(game, ce())); // first launch with Check Engine
+        long now = System.currentTimeMillis();
+
+        // 1. Crash, then a start that worked (another crash mod caught it while loading, the game went on and closed fine)
+        Path before = crash("crash-2026-12-01_18.39.05-client.txt", -1_000);
+        goodStart(now + 2_000);
+        assertNull(CrashDoctor.peek(game, ce()), "the window before loading: no Crash Help");
+        assertTrue(CrashDoctor.startedFineSince(ce(), CrashDoctor.latest(game)), "the Last crash tab: started fine since");
+        assertFalse(CrashDoctor.crashedSinceItWorked(game, ce()), "header and title button calm");
+        assertEquals(before, CrashDoctor.latest(game).file(), "it stays in the Last crash tab");
+        assertNull(CrashDoctor.checkAndStartSession(game, ce()), "Crash Help does not open at startup");
+
+        // 2. A start that worked, then a crash
+        Path after = crash("crash-2026-12-01_20.36.00-client.txt", -4_000);
+        assertNotNull(CrashDoctor.peek(game, ce()));
+        assertFalse(CrashDoctor.startedFineSince(ce(), CrashDoctor.latest(game)));
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()), "header red, title button red with '!'");
+        assertEquals(after, CrashDoctor.latest(game).file());
+        LastCrash shown = CrashDoctor.checkAndStartSession(game, ce());
+        assertNotNull(shown, "Crash Help opens at startup");
+        assertEquals(after, shown.file());
+    }
+
+    /**
+     * 2026-12-01: the last good start is the time stored inside its file. A restored copy of the file (a newer file
+     * date) must not change the answer. Older files without the stored time still go by the file's date.
+     */
+    @Test
+    void aRestoredCopyOfTheLastGoodStartDoesNotChangeTheAnswer() throws IOException {
+        long now = System.currentTimeMillis();
+        Path good = goodStart(now - 3_600_000);                       // worked an hour ago
+        Path crashed = crash("crash-2026-12-01_18.39.05-client.txt", 1_800_000); // crashed half an hour ago
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()));
+        assertFalse(CrashDoctor.startedFineSince(ce(), CrashDoctor.latest(game)));
+
+        Files.copy(good, game.resolve("copy.properties"));               // the put-back copies it back now
+        Files.copy(game.resolve("copy.properties"), good, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.setLastModifiedTime(good, FileTime.fromMillis(now));
+        assertEquals(now - 3_600_000, CrashDoctor.lastGoodStart(ce()), "the stored time, not the file's date");
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()), "still crashed since it last worked");
+        assertFalse(CrashDoctor.startedFineSince(ce(), CrashDoctor.latest(game)));
+
+        // an older file without the stored time: the file's date
+        Files.writeString(good, "loader=21.1.251\nminecraft=1.21.1\n");
+        Files.setLastModifiedTime(good, FileTime.fromMillis(now - 600_000));
+        assertEquals(now - 600_000, CrashDoctor.lastGoodStart(ce()));
+        assertFalse(CrashDoctor.crashedSinceItWorked(game, ce()));
+        assertEquals(crashed, CrashDoctor.latest(game).file());
+    }
+
+    /** 2026-12-01, one clock: the header/title button check. Only the file's date moves; the answer stays. */
+    @Test
+    void crashedSinceItWorkedIgnoresAChangedFileDate() throws IOException {
+        long now = System.currentTimeMillis();
+        Path good = goodStart(now - 3_600_000);
+        crash("crash-2026-12-01_20.36.00-client.txt", 600_000);
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()));
+        Files.setLastModifiedTime(good, FileTime.fromMillis(now));               // newer than the crash
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()), "a newer date alone changes nothing");
+        Path good2 = goodStart(now - 60_000);                                     // worked after the crash
+        Files.setLastModifiedTime(good2, FileTime.fromMillis(now - 7_200_000));  // older than the crash
+        assertFalse(CrashDoctor.crashedSinceItWorked(game, ce()), "an older date alone changes nothing");
+    }
+
+    /** 2026-12-01, one clock: the Crash Help at startup and Last crash tab check. Only the file's date moves. */
+    @Test
+    void startedFineSinceIgnoresAChangedFileDate() throws IOException {
+        assertNull(CrashDoctor.checkAndStartSession(game, ce())); // first launch with Check Engine
+        long now = System.currentTimeMillis();
+        crash("crash-2026-12-01_18.39.05-client.txt", -1_000);
+        Path good = goodStart(now + 2_000);                                       // worked after the crash
+        Files.setLastModifiedTime(good, FileTime.fromMillis(now - 3_600_000));   // date older than the crash
+        assertTrue(CrashDoctor.startedFineSince(ce(), CrashDoctor.latest(game)), "an older date alone changes nothing");
+        assertNull(CrashDoctor.peek(game, ce()), "still no Crash Help at startup");
+        Path good2 = goodStart(now - 3_600_000);                                  // worked before the crash
+        Files.setLastModifiedTime(good2, FileTime.fromMillis(now + 60_000));     // date newer than the crash
+        assertFalse(CrashDoctor.startedFineSince(ce(), CrashDoctor.latest(game)), "a newer date alone changes nothing");
+        assertNotNull(CrashDoctor.peek(game, ce()), "Crash Help still opens at startup");
+    }
+
+    @Test
+    void theCrashFolderDateChangesWhenAReportIsWritten() throws IOException {
+        assertEquals(-1, CrashDoctor.crashFolderStamp(game), "no folder yet");
+        Path dir = Files.createDirectories(game.resolve("crash-reports"));
+        Files.setLastModifiedTime(dir, FileTime.fromMillis(System.currentTimeMillis() - 60_000));
+        long before = CrashDoctor.crashFolderStamp(game);
+        assertEquals(before, CrashDoctor.crashFolderStamp(game), "nothing new: the same date, nothing else is read");
+        Files.writeString(dir.resolve("crash-2026-12-01_18.39.05-client.txt"), CRASH);
+        assertTrue(CrashDoctor.crashFolderStamp(game) > before, "a new report changes the folder's date");
     }
 
     @Test
@@ -225,6 +378,60 @@ class CrashDoctorTest {
         assertEquals(1, e.findings().size(), e.findings().toString());
     }
 
+    /** The row "Open the game log" promises a copy with names removed, also when it has to fall back to the report. */
+    @Test
+    void theCopyOfTheCrashReportHasNoNamesOrFoldersInIt() throws IOException {
+        Path dir = Files.createDirectories(game.resolve("copy").resolve("crash-reports"));
+        Path report = Files.writeString(dir.resolve("crash-2026-11-29_12.00.00-client.txt"), demoCrash("demogadgets", null)
+                + "\tMod file: C:/Users/Alex/curseforge/minecraft/Instances/Demo Realms/mods/demogadgets-1.0.jar\n"
+                + "\tPlayer: Steve99 connected from 203.0.113.7\n");
+        LastCrash crash = new LastCrash(report, "2026-11-29 12:00", CrashTranslator.translate(Files.readString(report)), null,
+                List.of(), "demogadgets", null, false);
+        Path copy = CrashDoctor.saveReportCopy(crash, game.resolve("copy").resolve("checkengine"), "Steve99");
+        String text = Files.readString(copy);
+        assertEquals(CrashDoctor.REPORT_COPY_FILE, copy.getFileName().toString());
+        assertTrue(text.contains("demogadgets-1.0.jar"), "the crash itself is still there");
+        assertTrue(!text.contains("Alex") && !text.contains("Steve99") && !text.contains("203.0.113.7"), text);
+        assertTrue(Files.readString(report).contains("Steve99"), "the original report is not touched");
+    }
+
+    private static LastCrash answer(String title, CrashTranslator.Confidence c, String happenedIn, CrashTranslator.Suspect... suspects) {
+        Finding f = new Finding(Finding.Severity.ERROR, "crash", title, null, null, List.of());
+        return new LastCrash(Path.of("crash.txt"), "2026-11-29 12:00",
+                new CrashTranslator.Explanation("Unexpected error", "java.lang.IllegalStateException", List.of(f), c, List.of(suspects)),
+                null, List.of(), happenedIn, null, false);
+    }
+
+    /** The line "Likely: X" names the mod the answer points at, and the list under it never names a mod twice. */
+    @Test
+    void theHeadlineModIsTheAnswersFirstSuspectAndIsNotListedAgain() {
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(java.util.Map.of(
+                "demogadgets", "Demo Gadgets", "demomachines", "Demo Machines", "stevetools", "Steve Tools"));
+        // the crash happened in no mod's code, the answer suspects one: that one is the headline, and it isn't repeated
+        LastCrash one = answer("demolib is installed, but wasn't ready when a mod asked for it (likely demogadgets)",
+                CrashTranslator.Confidence.LIKELY, null, new CrashTranslator.Suspect("demogadgets", null, "it shows up next to demolib"));
+        assertEquals("demogadgets", one.headline());
+        assertTrue(one.otherSuspects(names).isEmpty());
+        // two suspects, the sentence names both (one by ID, as the core writes it): nothing left to list
+        LastCrash both = answer("A machine keeps crashing the world (maybe demogadgets, or demomachines that adds it)",
+                CrashTranslator.Confidence.MAYBE, "demogadgets", new CrashTranslator.Suspect("demogadgets", null, "its code is where it crashed"),
+                new CrashTranslator.Suspect("demomachines", null, "it adds the thing that crashed"));
+        assertEquals("demogadgets", both.headline());
+        assertTrue(both.otherSuspects(names).isEmpty());
+        // a suspect the sentence doesn't name is still listed, once
+        LastCrash third = answer("Crash in demogadgets", CrashTranslator.Confidence.LIKELY, "demogadgets",
+                new CrashTranslator.Suspect("demogadgets", null, null), new CrashTranslator.Suspect("stevetools", null, "new since it last worked"),
+                new CrashTranslator.Suspect("stevetools", null, "new since it last worked"));
+        assertEquals(List.of("stevetools"), third.otherSuspects(names).stream().map(CrashTranslator.Suspect::id).toList());
+        // "demo" is not "demogadgets": only whole names count as named
+        LastCrash part = answer("Crash in demo", CrashTranslator.Confidence.LIKELY, "demo",
+                new CrashTranslator.Suspect("demo", null, null), new CrashTranslator.Suspect("demogadgets", null, null));
+        assertEquals(1, part.otherSuspects(names).size());
+        // no suspects: the mod it happened in; not sure: none
+        assertEquals("demogadgets", answer("Crash in demogadgets", CrashTranslator.Confidence.SURE, "demogadgets").headline());
+        assertNull(answer("Game crashed", CrashTranslator.Confidence.NOT_SURE, "demogadgets").headline());
+    }
+
     /** A made-up crash in Demo Gadgets: frames, and the report's own "Suspected Mods" line when given. */
     private static String demoCrash(String frameMod, String suspected) {
         return """
@@ -272,24 +479,36 @@ class CrashDoctorTest {
             String help = CrashHelp.message(shown, null, null);
             switch (c[2]) {
                 case "Sure" -> {
-                    assertEquals("THIS IS IT", shown.heading());
+                    assertEquals("demogadgets", shown.headline());
                     assertTrue(help.contains("**Cause:** Crash in "), help);
                 }
                 case "Likely" -> {
-                    assertEquals("PROBABLY THIS", shown.heading());
+                    assertEquals("demogadgets", shown.headline());
                     assertTrue(help.contains("**Cause (likely):** "), help);
-                    assertTrue(shown.main().fix().startsWith("Probably demogadgets"), shown.main().fix());
+                    assertTrue(shown.main().fix().startsWith("Try updating demogadgets first."), shown.main().fix());
                 }
                 case "Maybe" -> {
-                    assertEquals("MIGHT BE THIS", shown.heading());
                     assertTrue(help.contains("**Cause (maybe):** "), help);
-                    assertTrue(shown.main().fix().startsWith("Might be demogadgets"), shown.main().fix());
+                    assertTrue(shown.main().fix().startsWith("Try updating demogadgets first."), shown.main().fix());
                 }
                 default -> {
-                    assertEquals("NOT SURE WHAT CAUSED THIS", shown.heading());
+                    assertNull(shown.headline());
                     assertTrue(help.contains("**Cause:** not sure"), help);
                 }
             }
         }
+    }
+
+    /** Copy for help has no "Likely: X" line, so the sentence's "(likely X)" goes into the lead, not after it. */
+    @Test
+    void copyForHelpPutsTheLikelyModInTheLead() {
+        LastCrash one = answer("demolib is installed, but wasn't ready when a mod asked for it (likely demogadgets)",
+                CrashTranslator.Confidence.LIKELY, null, new CrashTranslator.Suspect("demogadgets", null, "it shows up next to demolib"));
+        String help = CrashHelp.message(one, null, null);
+        assertTrue(help.contains("**Cause (likely demogadgets):** demolib is installed, but wasn't ready when a mod asked for it\n"), help);
+        assertFalse(help.contains("it (likely"), help);
+        // a sentence without its own bracket keeps the plain lead
+        String plain = CrashHelp.message(answer("Crash in demogadgets", CrashTranslator.Confidence.LIKELY, "demogadgets"), null, null);
+        assertTrue(plain.contains("**Cause (likely):** Crash in demogadgets\n"), plain);
     }
 }

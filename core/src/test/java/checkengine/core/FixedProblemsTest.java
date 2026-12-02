@@ -18,7 +18,7 @@ class FixedProblemsTest {
     Path game;
 
     private static Finding warn(String title) {
-        return new Finding(Finding.Severity.WARNING, "x", title, "", "", List.of());
+        return new Finding(Finding.Severity.WARNING, "x", title, "", "", List.of()).about(title);
     }
 
     @Test

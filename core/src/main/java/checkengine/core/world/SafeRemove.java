@@ -47,6 +47,23 @@ public final class SafeRemove {
         return out;
     }
 
+    /**
+     * "Switch them back on and quit": the switched-off jars (name.jar.disabled) get their name back. The modpack on
+     * disk changes, so this start is not saved as "last worked". Returns the jars that couldn't be switched on.
+     */
+    public static List<String> switchBackOn(Path modsFolder, Path checkEngineFolder, List<String> jars) {
+        checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
+        List<String> failed = new ArrayList<>();
+        for (String f : jars) {
+            try {
+                Files.move(modsFolder.resolve(f + ".disabled"), modsFolder.resolve(f));
+            } catch (IOException e) {
+                failed.add(f);
+            }
+        }
+        return failed;
+    }
+
     /** The worlds (newest played first) that still use these mods (mod id -> name). */
     public static List<WorldHit> check(Path gameDir, Map<String, String> mods) {
         List<WorldHit> out = new ArrayList<>();

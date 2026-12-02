@@ -314,6 +314,8 @@ public class DashScreen extends Screen {
 
     @Override
     protected void init() {
+        // core text (crash answers, warnings) follows the language picked in the game
+        checkengine.core.text.Lang.use(Minecraft.getInstance().getLanguageManager().getSelected());
         colX = SIDE + 8;
         colW = Math.min(width - colX - 10, COLUMN);
         // The Help menu takes clicks first, and a click anywhere else closes it; it's drawn last, over everything

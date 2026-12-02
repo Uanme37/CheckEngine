@@ -87,7 +87,8 @@ public final class HiddenDependencies {
                         name + "'s main code uses " + id + ", but " + id + " isn't installed. The mod doesn't list "
                                 + id + " as something it needs, so NeoForge can't warn you: the game will most "
                                 + "likely crash while loading with \"NoClassDefFoundError\".",
-                        "Install " + id + ", or remove " + name + ".", List.of(jar.fileName())));
+                        "Install " + id + ", or remove " + name + ".", List.of(jar.fileName()))
+                        .kind("hidden").about(jar.mods().get(0).modId() + "+" + id));
             }
         }
         return out;

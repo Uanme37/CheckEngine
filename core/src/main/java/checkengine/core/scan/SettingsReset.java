@@ -58,7 +58,7 @@ public final class SettingsReset {
                         kept == null ? "Set them again in " + path + "."
                                 : "Your old file is saved as checkengine/" + kept + ": copy the values you want back "
                                         + "into " + path + ".",
-                        List.of()));
+                        List.<String>of()).about(mod.id()));
             }
         }
         return out;

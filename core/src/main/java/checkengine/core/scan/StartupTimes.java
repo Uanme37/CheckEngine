@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -37,6 +38,46 @@ public final class StartupTimes {
     }
 
     private StartupTimes() {}
+
+    /**
+     * Where the window before loading leaves how long it stood open, in milliseconds. A system property, because the
+     * window and the timer in the game can be loaded by different class loaders.
+     */
+    public static final String WINDOW_OPEN_PROPERTY = "checkengine.window.open.ms";
+
+    /** The window before loading was open this long: time the player spent reading, not time the game spent starting. */
+    public static void windowWasOpen(long ms) {
+        if (ms <= 0) return;
+        synchronized (StartupTimes.class) {
+            System.setProperty(WINDOW_OPEN_PROPERTY, Long.toString(windowOpenMs() + ms));
+        }
+    }
+
+    /** How long the window before loading stood open in this launch, all windows together; 0 when none showed. */
+    public static long windowOpenMs() {
+        try {
+            return Math.max(0, Long.parseLong(System.getProperty(WINDOW_OPEN_PROPERTY, "0").strip()));
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * The launch split into its phases from four clock readings, without the time the window before loading stood
+     * open: that wait is the player's, so it is in neither "Starting Java and finding mods" nor the total (the total
+     * is what the usual start time and the slower-start notice are worked out from).
+     *
+     * @param jvmStart      when Java started
+     * @param modsStartedAt when mods began loading
+     * @param loadedAt      when the last mod finished setting up
+     * @param now           the title screen (or "server ready")
+     * @param windowOpenMs  how long the window before loading stood open; it always shows before mods load
+     */
+    public static Data measured(long jvmStart, long modsStartedAt, long loadedAt, long now, long windowOpenMs, String when) {
+        long finding = Math.max(0, modsStartedAt - jvmStart);
+        long waited = Math.max(0, Math.min(windowOpenMs, finding));
+        return new Data(now - jvmStart - waited, finding - waited, loadedAt - modsStartedAt, now - loadedAt, List.of(), when);
+    }
 
     /**
      * "About: Mod setup 42s · Textures and models 14s · Rest 28s": the start split by when mods began loading and
@@ -93,7 +134,7 @@ public final class StartupTimes {
             i++;
         }
         try (Writer w = Files.newBufferedWriter(folder.resolve(DATA_FILE), StandardCharsets.UTF_8)) {
-            p.store(w, "Check Engine: how long the last launch took");
+            PropertiesFile.store(p, w, "Check Engine: how long the last launch took");
         }
         Files.writeString(folder.resolve(REPORT_FILE), format(d, server), StandardCharsets.UTF_8);
     }

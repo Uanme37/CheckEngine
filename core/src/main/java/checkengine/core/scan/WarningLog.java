@@ -1,5 +1,6 @@
 package checkengine.core.scan;
 
+import checkengine.core.PropertiesFile;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -28,7 +29,11 @@ public final class WarningLog {
      * @param firstSeen "2026-10-28T18:02"
      * @param fixedAt   when a launch first didn't find it, or null while it's still there
      */
-    public record Entry(String title, Finding.Severity severity, String firstSeen, String fixedAt) {
+    public record Entry(String title, Finding.Severity severity, String firstSeen, String fixedAt, String key) {
+        public Entry(String title, Finding.Severity severity, String firstSeen, String fixedAt) {
+            this(title, severity, firstSeen, fixedAt, null);
+        }
+
         public boolean stillThere() {
             return fixedAt == null;
         }
@@ -36,25 +41,44 @@ public final class WarningLog {
 
     private WarningLog() {}
 
-    /** Called once per launch with what it found: new ones are added, gone ones marked fixed, back ones reopened. */
+    /**
+     * Called once per launch with what it found: new ones are added, gone ones marked fixed, back ones reopened.
+     * Entries match findings on {@link Finding#key} (kind of warning plus mod ID), never on the sentence. An entry
+     * saved by 0.25.1 or older has no key yet: it gets the key of the finding whose old English title it holds.
+     */
     public static List<Entry> update(Path folder, List<Finding> found, String now) throws IOException {
-        Map<String, Entry> log = new LinkedHashMap<>();
-        for (Entry e : load(folder)) log.put(e.title(), e);
         Map<String, Finding> current = new LinkedHashMap<>();
-        for (Finding f : found) current.putIfAbsent(Wording.now(f.title()), f);
-        for (Entry e : List.copyOf(log.values())) {
-            if (!current.containsKey(e.title()) && e.stillThere()) {
-                log.put(e.title(), new Entry(e.title(), e.severity(), e.firstSeen(), now));
+        Map<String, String> keyOfOldTitle = new LinkedHashMap<>();
+        for (Finding f : found) {
+            current.putIfAbsent(f.key(), f);
+            keyOfOldTitle.putIfAbsent(Wording.now(f.oldTitle()), f.key());
+        }
+        Map<String, Entry> log = new LinkedHashMap<>();
+        for (Entry e : load(folder)) {
+            String key = e.key() != null ? e.key() : keyOfOldTitle.get(e.title());
+            // no finding has this old title any more: it stays in the log under a name no key can have
+            log.putIfAbsent(key != null ? key : "\u0000" + e.title(), new Entry(e.title(), e.severity(), e.firstSeen(),
+                    e.fixedAt(), key));
+        }
+        for (Map.Entry<String, Entry> le : List.copyOf(log.entrySet())) {
+            Entry e = le.getValue();
+            if (!current.containsKey(le.getKey()) && e.stillThere()) {
+                log.put(le.getKey(), new Entry(e.title(), e.severity(), e.firstSeen(), now, e.key()));
             }
         }
         for (Map.Entry<String, Finding> f : current.entrySet()) {
             Entry e = log.get(f.getKey());
+            String title = Wording.now(f.getValue().title());
             // a fixed warning that comes back counts from now
-            if (e == null || !e.stillThere()) log.put(f.getKey(), new Entry(f.getKey(), f.getValue().severity(), now, null));
+            if (e == null || !e.stillThere()) {
+                log.put(f.getKey(), new Entry(title, f.getValue().severity(), now, null, f.getKey()));
+            } else if (!title.equals(e.title())) {
+                log.put(f.getKey(), new Entry(title, e.severity(), e.firstSeen(), null, f.getKey())); // today's words
+            }
         }
         List<Entry> fixed = log.values().stream().filter(e -> !e.stillThere())
                 .sorted(Comparator.comparing(Entry::fixedAt)).toList();
-        for (int i = 0; i < fixed.size() - KEEP_FIXED; i++) log.remove(fixed.get(i).title());
+        for (int i = 0; i < fixed.size() - KEEP_FIXED; i++) log.values().remove(fixed.get(i));
         save(folder, new ArrayList<>(log.values()));
         return entries(folder);
     }
@@ -85,7 +109,7 @@ public final class WarningLog {
                 sev = Finding.Severity.WARNING;
             }
             out.add(new Entry(Wording.now(p.getProperty(i + ".title")), sev, p.getProperty(i + ".first", "?"),
-                    p.getProperty(i + ".fixed")));
+                    p.getProperty(i + ".fixed"), p.getProperty(i + ".key")));
         }
         return out;
     }
@@ -98,10 +122,11 @@ public final class WarningLog {
             p.setProperty(i + ".severity", e.severity().name());
             p.setProperty(i + ".first", e.firstSeen());
             if (e.fixedAt() != null) p.setProperty(i + ".fixed", e.fixedAt());
+            if (e.key() != null) p.setProperty(i + ".key", e.key());
         }
         Files.createDirectories(folder);
         try (Writer out = Files.newBufferedWriter(folder.resolve(FILE), StandardCharsets.UTF_8)) {
-            p.store(out, "Check Engine: warnings it has shown here, still there or fixed");
+            PropertiesFile.store(p, out, "Check Engine: warnings it has shown here, still there or fixed");
         }
     }
 }

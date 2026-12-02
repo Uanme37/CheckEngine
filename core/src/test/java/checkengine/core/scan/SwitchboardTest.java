@@ -162,7 +162,7 @@ class SwitchboardTest {
     void updateDayGivesNoFalseFixedAndKeepsWhatWasDismissed() throws IOException {
         Finding old = warn("This pack has two minimap mods");
         Finding renamed = warn("This modpack has two minimap mods");
-        Files.writeString(ce.resolve(FixedProblems.FILE), old.title() + "\n");
+        Files.writeString(ce.resolve(FixedProblems.LEGACY_FILE), old.title() + "\n");
         assertEquals(List.of(), FixedProblems.update(ce, List.of(renamed)));
 
         Files.writeString(ce.resolve(Quiet.SEEN), old.title() + "\n");
@@ -181,7 +181,7 @@ class SwitchboardTest {
 
     @Test
     void aReallyFixedWarningStillSaysSo() throws IOException {
-        Files.writeString(ce.resolve(FixedProblems.FILE), "This pack has two minimap mods\n");
+        Files.writeString(ce.resolve(FixedProblems.LEGACY_FILE), "This pack has two minimap mods\n");
         assertEquals(List.of("This modpack has two minimap mods"), FixedProblems.update(ce, List.of()));
     }
 
@@ -210,7 +210,7 @@ class SwitchboardTest {
 
     @Test
     void theFixTextPointsToCopyForHelpWhenSwitchedOff() {
-        String fix = "Update your driver. " + checkengine.core.crash.CrashTranslator.STRIP_MINE_HINT;
+        String fix = "Update your driver. " + checkengine.core.crash.CrashTranslator.findHint();
         String off = checkengine.core.crash.CrashTranslator.withoutMisfire(fix);
         assertTrue(off.contains("Copy for help"), off);
         assertFalse(off.contains("Misfire"), off);

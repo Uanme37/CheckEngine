@@ -122,7 +122,7 @@ public record Changes(String since, List<Change> changes) {
                 c.name() + " is now " + c.to() + ", but the modpack last worked with " + c.from() + " (" + when() + "). "
                         + "Worlds saved with the newer version can lose blocks and items from it, or crash.",
                 "If that was on purpose, back up your worlds before opening them. If not, put " + c.name() + " "
-                        + c.from() + " back.", c.file() == null ? List.of() : List.of(c.file()))).toList();
+                        + c.from() + " back.", c.file() == null ? List.<String>of() : List.of(c.file())).about(c.id())).toList();
     }
 
     /** For reports and screens: a heads-up listing the changes. */

@@ -15,13 +15,22 @@ import java.util.Map;
 
 /**
  * The "Fix" button on the can't-join screen. Mods the server doesn't have are switched off (renamed to .disabled,
- * nothing deleted). For mods the server has in another version, or that the player lacks, the player gets the Modrinth
- * search page for the mod, with the version the server wants. Check Engine never goes online and never downloads mods
+ * nothing deleted). For mods the server has in another version, or that the player lacks, the player gets the CurseForge
+ * search page for the mod, with the version the server wants (2026-12-02: CurseForge, no Modrinth links). Check Engine never goes online and never downloads mods
  * (mod sites don't allow mods that install other mods): the player's browser does the rest.
  */
 public final class JoinFix {
     /** Lists what the last fix changed, so it can be undone. */
     public static final String UNDO_FILE = "join-fix-undo.txt";
+
+    /** After the mod's name: the game holds the jar open, so it goes off when the game starts again. */
+    static final String LATER = " is switched off the next time the game starts";
+
+    /** A switch-off that didn't work, in player words. */
+    static final String CANT = "Couldn't switch off %s. Switch it off in your launcher.";
+
+    /** CurseForge's mod search; the mod's name goes at the end. */
+    static final String SEARCH = "https://www.curseforge.com/minecraft/search?class=mc-mods&search=";
 
     private JoinFix() {}
 
@@ -62,8 +71,8 @@ public final class JoinFix {
                 return;
             }
             if (kind != Kind.MISSING_ON_PLAYER && kind != Kind.DIFFERENT) return;
-            // Modrinth's search for the mod: it's usually the first result.
-            String page = "https://modrinth.com/mods?q=" + URLEncoder.encode(name, StandardCharsets.UTF_8);
+            // CurseForge's search for the mod: it's usually the first result.
+            String page = SEARCH + URLEncoder.encode(name, StandardCharsets.UTF_8);
             steps.add(new Step(Action.OPEN_PAGE, id, name, serverVersion, null, page));
         });
         return steps;
@@ -75,19 +84,36 @@ public final class JoinFix {
      * @return one line per step: what was done, or why not
      */
     public static List<String> apply(List<Step> steps, Path modsDir, Path checkEngineFolder) throws IOException {
+        if (!steps.isEmpty()) GoodLaunch.changedOnDisk(checkEngineFolder);
         List<String> done = new ArrayList<>();
         List<String> undo = new ArrayList<>();
         for (Step s : steps) {
             try {
                 switch (s.action()) {
                     case SWITCH_OFF -> {
-                        undo.add("enable\t" + switchOff(s.jar()).getFileName());
-                        done.add("Switched off " + s.name());
+                        String file = s.jar().getFileName().toString();
+                        Path folder = s.jar().getParent();
+                        // Never overwrites, and a jar the game holds open (NeoForge 26.1 holds them all) is switched
+                        // off at the next start instead, like Go back does (2026-12-02)
+                        List<String> locked = checkengine.core.strip.StripMine.switchOff(folder, List.of(file));
+                        if (!locked.isEmpty()) {
+                            undo.add("pending\t" + file);
+                            done.add(s.name() + LATER);
+                        } else if (Files.exists(s.jar())) {
+                            checkengine.core.ui.Problem.record(checkEngineFolder, "join fix",
+                                    new IllegalStateException(file + ": a switched-off copy is already there"));
+                            done.add(String.format(CANT, s.name()));
+                        } else {
+                            undo.add("enable\t" + file + ".disabled");
+                            done.add("Switched off " + s.name());
+                        }
                     }
                     case OPEN_PAGE -> done.add("Get " + s.name() + (s.version() != null ? " " + s.version() : "") + " yourself: " + s.url());
                 }
-            } catch (IOException | RuntimeException e) {
-                done.add("Couldn't fix " + s.name() + ": " + e.getMessage());
+            } catch (RuntimeException e) {
+                // the player sees plain words; the system's own message (it can hold a folder path) goes to our log
+                checkengine.core.ui.Problem.record(checkEngineFolder, "join fix " + s.name(), e);
+                done.add(String.format(CANT, s.name()));
             }
         }
         if (!undo.isEmpty()) {
@@ -97,16 +123,29 @@ public final class JoinFix {
         return done;
     }
 
+    /** Whether a line {@link #apply} returned is a change (so the page says MODS FIXED and offers Undo). */
+    public static boolean isChange(String line) {
+        return line.startsWith("Installed") || line.startsWith("Switched off") || line.endsWith(LATER);
+    }
+
     /** Puts back what the last fix changed: re-enables switched-off jars (and switches off jars older versions downloaded). */
     public static int undo(Path modsDir, Path checkEngineFolder) throws IOException {
         Path file = checkEngineFolder.resolve(UNDO_FILE);
         if (!Files.isRegularFile(file)) return 0;
+        GoodLaunch.changedOnDisk(checkEngineFolder);
         int n = 0;
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
             String[] p = line.split("\t", 2);
             if (p.length < 2) continue;
             Path jar = modsDir.resolve(p[1]);
-            if (p[0].equals("enable") && Files.isRegularFile(jar)) {
+            if (p[0].equals("pending")) {
+                // not switched off yet (the game held it open): take it off the list, or switch it back on if a
+                // start in between already did it
+                checkengine.core.strip.StripMine.removePending(modsDir, List.of(p[1]));
+                Path off = modsDir.resolve(p[1] + ".disabled");
+                if (Files.isRegularFile(off) && !Files.exists(modsDir.resolve(p[1]))) Files.move(off, modsDir.resolve(p[1]));
+                n++;
+            } else if (p[0].equals("enable") && Files.isRegularFile(jar)) {
                 String name = p[1].endsWith(".disabled") ? p[1].substring(0, p[1].length() - ".disabled".length()) : p[1];
                 Files.move(jar, modsDir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
                 n++;
