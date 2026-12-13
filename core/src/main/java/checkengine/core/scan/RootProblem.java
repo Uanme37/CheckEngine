@@ -13,13 +13,28 @@ import java.util.List;
  * @param affected  display names of every mod this stops from loading, including mods that need those mods
  * @param files     jar file names involved
  * @param ids       ids of the mods the problem is about (the ones with the broken rule, and the mod the rule is about)
+ * @param missing   help with finding the mod, when the problem is a mod that isn't there at all, else null
  */
 public record RootProblem(String code, String title, String detail, String fix, String certainty,
-                          List<String> affected, List<String> files, List<String> ids) {
+                          List<String> affected, List<String> files, List<String> ids, MissingMod missing) {
+
+    public RootProblem(String code, String title, String detail, String fix, String certainty,
+                       List<String> affected, List<String> files, List<String> ids) {
+        this(code, title, detail, fix, certainty, affected, files, ids, null);
+    }
+
+    RootProblem withMissing(MissingMod m) {
+        return new RootProblem(code, title, detail, fix, certainty, affected, files, ids, m);
+    }
 
     /** The same thing as a {@link Finding}, for reports and screens that list findings. */
     public Finding toFinding() {
         String text = certainty == null ? detail : detail + "\nHow sure: " + certainty + ".";
+        if (missing != null) {
+            if (missing.wrongJarLine() != null) text += "\n" + missing.wrongJarLine();
+            text += "\n" + String.join("\n", missing.lines());
+            for (MissingMod.Page p : missing.pages()) text += "\n" + (p.label().contains(p.url()) ? p.label() : p.label() + ": " + p.url());
+        }
         return new Finding(Finding.Severity.ERROR, code, title, text, fix, files);
     }
 }

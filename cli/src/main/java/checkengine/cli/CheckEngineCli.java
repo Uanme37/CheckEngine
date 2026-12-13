@@ -41,6 +41,7 @@ public final class CheckEngineCli {
                    java -jar checkengine-cli.jar materials <modpack folder>   (same ingot or ore from several mods)
                    java -jar checkengine-cli.jar notes <modpack folder> [done]   (update notes since your last release; done = released)
                    java -jar checkengine-cli.jar saferemove <modpack folder> <mod id> [more ids]   (what each world loses without those mods)
+                   {release}
                    java -jar checkengine-cli.jar exportcheck <export .zip or .mrpack>   (before uploading a pack)
 
               --server          check it as a dedicated server (also flags client-only mods)
@@ -50,7 +51,7 @@ public final class CheckEngineCli {
               --out <file>      also save the report to a text file
 
             Exit code: 0 = no problems, 1 = problems found, 2 = couldn't run.
-            """.replace("{findbadmod}", Lang.get("cli.usage.findbadmod"));
+            """.replace("{findbadmod}", Lang.get("cli.usage.findbadmod")).replace("{release}", Lang.get("cli.usage.release"));
 
     public static void main(String[] args) {
         System.exit(run(args));
@@ -75,6 +76,7 @@ public final class CheckEngineCli {
         if (args[0].equals("notes")) return notes(args);
         if (args[0].equals("saferemove")) return safeRemove(args);
         if (args[0].equals("exportcheck")) return exportCheck(args);
+        if (args[0].equals("release")) return release(args);
         int i = 0;
         if (args[0].equals("scan")) i++;
         Path folder = null;
@@ -169,6 +171,32 @@ public final class CheckEngineCli {
             return 0;
         } catch (IOException e) {
             System.err.println(CheckEngineCore.NAME + " couldn't make a help file for " + args[1] + ": " + e.getMessage());
+            return 2;
+        }
+    }
+
+    /** release <modpack> [--export file] [--server folder] [--json]: scan, export check and server compare as one pass or fail. */
+    static int release(String[] args) {
+        Path modpack = null, export = null, server = null;
+        boolean json = false, bad = false;
+        for (int i = 1; i < args.length; i++) {
+            boolean more = i + 1 < args.length;
+            if (args[i].equals("--json")) json = true;
+            else if (args[i].equals("--export") && more) export = Path.of(args[++i]).toAbsolutePath();
+            else if (args[i].equals("--server") && more) server = Path.of(args[++i]).toAbsolutePath();
+            else if (modpack == null && !args[i].startsWith("--")) modpack = Path.of(args[i]);
+            else bad = true;
+        }
+        if (modpack == null || bad) {
+            System.err.print(USAGE);
+            return 2;
+        }
+        try {
+            var result = checkengine.core.scan.ReleaseCheck.run(modpack, export, server);
+            System.out.print(json ? checkengine.core.scan.ReleaseCheck.toJson(result) : checkengine.core.scan.ReleaseCheck.toText(result));
+            return result.passed() ? 0 : 1;
+        } catch (IOException | RuntimeException e) {
+            System.err.println("Release Check couldn't run: " + e.getMessage());
             return 2;
         }
     }

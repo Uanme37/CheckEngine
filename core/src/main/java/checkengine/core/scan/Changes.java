@@ -139,7 +139,8 @@ public record Changes(String since, List<Change> changes) {
     public List<RootProblem> annotate(List<RootProblem> roots) {
         List<RootProblem> linked = new ArrayList<>();
         List<RootProblem> rest = new ArrayList<>();
-        for (RootProblem r : roots) {
+        for (RootProblem found : roots) {
+            RootProblem r = found.missing() == null ? found : found.withMissing(found.missing().checking(changes));
             List<String> related = changes.stream()
                     .filter(c -> r.ids().contains(c.id()) || (c.file() != null && r.files().contains(c.file())))
                     .map(Change::describe).toList();
@@ -149,7 +150,7 @@ public record Changes(String since, List<Change> changes) {
             }
             linked.add(new RootProblem(r.code(), r.title(), r.detail() + "\nChanged since it last worked (" + when()
                     + "): you " + String.join(", ", related) + ".", r.fix(), r.certainty(), r.affected(), r.files(),
-                    r.ids()));
+                    r.ids(), r.missing()));
         }
         linked.addAll(rest);
         return linked;

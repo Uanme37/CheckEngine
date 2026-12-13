@@ -2,8 +2,16 @@ package checkengine.core.model;
 
 import checkengine.core.version.VersionRange;
 
-/** One {@code [[dependencies.<mod>]]} entry from neoforge.mods.toml. */
-public record Dependency(String modId, Type type, VersionRange versionRange, DepSide side, String reason) {
+/**
+ * One {@code [[dependencies.<mod>]]} entry from neoforge.mods.toml.
+ *
+ * @param link the web address the mod gives for this requirement (its {@code referralUrl}), or null
+ */
+public record Dependency(String modId, Type type, VersionRange versionRange, DepSide side, String reason, String link) {
+
+    public Dependency(String modId, Type type, VersionRange versionRange, DepSide side, String reason) {
+        this(modId, type, versionRange, side, reason, null);
+    }
 
     public enum Type {
         /** Must be installed (and in range). */

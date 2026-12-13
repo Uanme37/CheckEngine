@@ -8,9 +8,14 @@ import java.util.List;
  * @param displayTest how the mod wants client/server versions compared ("MATCH_VERSION" when unset,
  *                    "IGNORE_SERVER_VERSION" for client-side mods, "IGNORE_ALL_VERSION"/"NONE" for either-side
  *                    mods), or null for non-NeoForge mods
+ * @param authors     who made it, as its info file writes it, or null
  */
 public record ModInfo(String modId, String version, String displayName, List<Dependency> dependencies,
-                      String displayTest) {
+                      String displayTest, String authors) {
+
+    public ModInfo(String modId, String version, String displayName, List<Dependency> dependencies, String displayTest) {
+        this(modId, version, displayName, dependencies, displayTest, null);
+    }
 
     public ModInfo(String modId, String version, String displayName, List<Dependency> dependencies) {
         this(modId, version, displayName, dependencies, null);

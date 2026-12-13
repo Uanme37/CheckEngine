@@ -61,6 +61,7 @@ public final class LaunchIntercept {
      * @param goBackRun does it (the game then quits), or null
      * @param stripMineConfigs Misfire would search the changed config files, not the mods
      * @param changedSince when the pack last worked ("29 Oct 18:00"), or null
+     * @param missing      help with finding each mod that isn't installed, or empty
      */
     /**
      * Go back, as the window offers it.
@@ -77,23 +78,23 @@ public final class LaunchIntercept {
                           List<String> fixes, Path report, Runnable stripMine, int stripMineMods,
                           java.util.function.BooleanSupplier stripMineLocked, Runnable quitFix,
                           List<String> goBack, GoBackOffer goBackRun, boolean stripMineConfigs, String changedSince,
-                          CrashAnswer answer) {
+                          CrashAnswer answer, List<checkengine.core.scan.MissingMod> missing) {
         public Message(Level level, List<String> problems, List<String> details, List<String> changed,
                        List<String> fixes, Path report) {
-            this(level, problems, details, changed, fixes, report, null, 0, null, null, List.of(), null, false, null, null);
+            this(level, problems, details, changed, fixes, report, null, 0, null, null, List.of(), null, false, null, null, List.of());
         }
 
         /** With the crash answer line ("Likely: Demo Machines") over the problems. */
         Message withAnswer(CrashAnswer a) {
             return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
-                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince, a);
+                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince, a, missing);
         }
 
         /** The fix without the search's name, when Misfire is switched off. */
         Message withFixes(LastCrash crash) {
             String fix = checkengine.core.crash.CrashTranslator.withoutMisfire(crash.main().fix());
             return new Message(level, problems, details, changed, fix == null ? List.of() : List.of(fix), report, stripMine,
-                    stripMineMods, stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince, answer);
+                    stripMineMods, stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince, answer, missing);
         }
 
         Message withStripMine(Runnable start, int mods, java.util.function.BooleanSupplier locked) {
@@ -102,22 +103,28 @@ public final class LaunchIntercept {
 
         Message withStripMine(Runnable start, int mods, java.util.function.BooleanSupplier locked, boolean configs) {
             return new Message(level, problems, details, changed, fixes, report, start, mods, locked, quitFix, goBack,
-                    goBackRun, configs, changedSince, answer);
+                    goBackRun, configs, changedSince, answer, missing);
         }
 
         Message withQuitFix(Runnable fix) {
             return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
-                    stripMineLocked, fix, goBack, goBackRun, stripMineConfigs, changedSince, answer);
+                    stripMineLocked, fix, goBack, goBackRun, stripMineConfigs, changedSince, answer, missing);
         }
 
         Message withGoBack(List<String> lines, GoBackOffer run) {
             return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
-                    stripMineLocked, quitFix, lines, run, stripMineConfigs, changedSince, answer);
+                    stripMineLocked, quitFix, lines, run, stripMineConfigs, changedSince, answer, missing);
         }
 
         Message withChangedSince(String when) {
             return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
-                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, when, answer);
+                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, when, answer, missing);
+        }
+
+        /** With help for finding the mods that aren't installed. */
+        Message withMissing(List<checkengine.core.scan.MissingMod> mods) {
+            return new Message(level, problems, details, changed, fixes, report, stripMine, stripMineMods,
+                    stripMineLocked, quitFix, goBack, goBackRun, stripMineConfigs, changedSince, answer, mods);
         }
 
         /** True if CurseForge has the pack locked, so Misfire can't start yet. */
@@ -169,7 +176,11 @@ public final class LaunchIntercept {
         if (first.certainty() != null) details.add(t("how_sure", first.certainty()));
         List<String> fixes = roots.stream().filter(r -> r.fix() != null)
                 .map(r -> names.with(r.title(), r.fix())).distinct().toList();
-        return new Message(Level.WILL_FAIL, problems, details, changedLines(changes), fixes, report)
+        List<checkengine.core.scan.MissingMod> missing = roots.stream().map(RootProblem::missing)
+                .filter(java.util.Objects::nonNull).toList();
+        // the jar that was added and isn't it: the one line that saves a second failed launch
+        missing.stream().map(checkengine.core.scan.MissingMod::wrongJarLine).filter(java.util.Objects::nonNull).forEach(details::add);
+        return new Message(Level.WILL_FAIL, problems, details, changedLines(changes), fixes, report).withMissing(missing)
                 .withChangedSince(changes == null ? null : checkengine.core.ui.UiText.date(changes.since()));
     }
 

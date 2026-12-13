@@ -201,6 +201,7 @@
   "checkengine.settings.show_all": "Show all again",
   "checkengine.settings.by_modpack.one": "1 warning is hidden by this modpack. Details: checkengine/boot-report.txt.",
   "checkengine.settings.by_modpack.many": "%s warnings are hidden by this modpack. Details: checkengine/boot-report.txt.",
+  "checkengine.settings.join_undo": "Undo the last join fix",
   "checkengine.settings.open_health": "Open Modpack Health",
   "checkengine.tip.settings": "Choose what Check Engine shows you, and when.",
   "checkengine.tip.hide": "Hides these warnings. A new warning still shows.",

@@ -46,9 +46,14 @@ public final class JoinFix {
         public String describe() {
             return switch (action) {
                 case SWITCH_OFF -> "Switch off " + name + " (the server doesn't have it)";
-                case OPEN_PAGE -> "Get " + name + (version != null ? " " + version : "") + " yourself: " + url;
+                case OPEN_PAGE -> get(name, version);
             };
         }
+    }
+
+    /** No address in it: "Open mod pages" under the list opens the page (2026-12-14). */
+    private static String get(String name, String version) {
+        return "Get " + name + (version != null ? " " + version : "") + " yourself";
     }
 
     /**
@@ -108,7 +113,7 @@ public final class JoinFix {
                             done.add("Switched off " + s.name());
                         }
                     }
-                    case OPEN_PAGE -> done.add("Get " + s.name() + (s.version() != null ? " " + s.version() : "") + " yourself: " + s.url());
+                    case OPEN_PAGE -> done.add(s.describe());
                 }
             } catch (RuntimeException e) {
                 // the player sees plain words; the system's own message (it can hold a folder path) goes to our log
@@ -126,6 +131,40 @@ public final class JoinFix {
     /** Whether a line {@link #apply} returned is a change (so the page says MODS FIXED and offers Undo). */
     public static boolean isChange(String line) {
         return line.startsWith("Installed") || line.startsWith("Switched off") || line.endsWith(LATER);
+    }
+
+    /**
+     * Whether the last fix can still be undone: at least one mod it switched off is still off, and none of those mods
+     * is in the modpack again from another file (two copies of one mod stop the game from loading). Settings shows
+     * "Undo the last join fix" only then: the list of what was changed can be weeks old.
+     *
+     * @param jars the mods folder as it was when the game started
+     */
+    public static boolean canUndo(Path modsDir, Path checkEngineFolder, List<checkengine.core.model.ModJar> jars) {
+        Path file = checkEngineFolder.resolve(UNDO_FILE);
+        if (!Files.isRegularFile(file)) return false;
+        boolean some = false;
+        try {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                String[] p = line.split("\t", 2);
+                if (p.length < 2 || p[0].equals("remove")) continue;
+                String name = p[1].endsWith(".disabled") ? p[1].substring(0, p[1].length() - ".disabled".length()) : p[1];
+                Path off = modsDir.resolve(name + ".disabled");
+                if (p[0].equals("pending") && Files.isRegularFile(modsDir.resolve(name))) {
+                    if (checkengine.core.strip.StripMine.isPending(modsDir, name)) some = true;
+                    continue;
+                }
+                if (!Files.isRegularFile(off) || Files.exists(modsDir.resolve(name))) continue;
+                List<String> ids = JarReader.read(off).mods().stream().map(checkengine.core.model.ModInfo::modId).toList();
+                for (checkengine.core.model.ModJar j : jars) {
+                    if (!j.fileName().equals(name) && j.mods().stream().anyMatch(m -> ids.contains(m.modId()))) return false;
+                }
+                some = true;
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        return some;
     }
 
     /** Puts back what the last fix changed: re-enables switched-off jars (and switches off jars older versions downloaded). */
@@ -147,7 +186,8 @@ public final class JoinFix {
                 n++;
             } else if (p[0].equals("enable") && Files.isRegularFile(jar)) {
                 String name = p[1].endsWith(".disabled") ? p[1].substring(0, p[1].length() - ".disabled".length()) : p[1];
-                Files.move(jar, modsDir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                if (Files.exists(modsDir.resolve(name))) continue; // it is back already: never write over the player's file
+                Files.move(jar, modsDir.resolve(name));
                 n++;
             } else if (p[0].equals("remove") && Files.isRegularFile(jar)) {
                 switchOff(jar);

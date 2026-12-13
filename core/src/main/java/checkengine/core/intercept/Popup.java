@@ -253,6 +253,10 @@ final class Popup {
             sections.add(new Section(t("fix"), Tone.GREEN, Icon.CHECK, m.fixes().stream()
                     .map(f -> Line.text(m.fixes().size() > 1 ? "• " + f : f)).toList()));
         }
+        // a missing mod is only known by its ID: say so, and who may have made it
+        List<Line> find = new ArrayList<>();
+        m.missing().stream().limit(MISSING_SHOWN).forEach(x -> x.lines().forEach(l -> find.add(Line.dim(l))));
+        if (!find.isEmpty()) sections.add(new Section(t("find_it"), Tone.BLUE, Icon.INFO, find));
         List<Action> actions = new ArrayList<>();
         if (m.quitFix() != null) actions.add(Action.does(t("quit_and_fix"), Tone.GREEN, () -> {
             m.quitFix().run();
@@ -261,6 +265,8 @@ final class Popup {
         }));
         if (m.goBackRun() != null) actions.add(Action.opens(t("go_back_to_when"), Tone.AMBER, openGoBack));
         if (m.stripMine() != null) actions.add(Action.opens(m.stripMineConfigs() ? t("find_config") : t("find_mod"), Tone.AMBER, openFind));
+        m.missing().stream().limit(MISSING_SHOWN).flatMap(x -> x.pages().stream())
+                .forEach(p -> actions.add(Action.opens(p.label(), Tone.GREY, () -> browse(p.url()))));
         if (m.report() != null) actions.add(Action.opens(t("full_error"), Tone.GREY, () -> openReport(m)));
         actions.add(Action.closes(t("load_anyway"), () -> d.dispose()));
         actions.add(Action.closes(t("quit"), () -> {
@@ -281,6 +287,9 @@ final class Popup {
             default -> m.headline();
         };
     }
+
+    /** Missing mods that get their own search row; the rest are in the report. */
+    private static final int MISSING_SHOWN = 3;
 
     private static void browse(String link) {
         try {

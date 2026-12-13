@@ -101,6 +101,7 @@ public final class LoadBlockers {
         String title;
         String fix;
         String certainty = null;
+        MissingMod help = null;
         List<String> files = new ArrayList<>(affected.files());
         if (wrongBuild != null && wrongBuild.kind() == ModJar.Kind.FABRIC) {
             title = name(wrongBuild, dep) + " is the Fabric version";
@@ -137,10 +138,12 @@ public final class LoadBlockers {
             fix = group.size() == 1
                     ? "Install " + dep + " (" + want + "), or remove " + group.get(0).modName() + "."
                     : "Install " + dep + ", or remove the " + group.size() + " mods that need it.";
+            help = MissingMod.of(dep, group.stream().map(Blocker::modId).toList(), group.stream().map(Blocker::modName).toList(),
+                    pack.jars);
         }
         affected.appendTo(detail, group.size());
         return new RootProblem(Finding.MISSING_DEPENDENCY, title, detail.toString(), fix, certainty,
-                affected.names(), distinct(files), ids(group));
+                affected.names(), distinct(files), ids(group), help);
     }
 
     private static String needs(List<Blocker> group, String dep) {

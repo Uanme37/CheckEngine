@@ -216,6 +216,8 @@ public final class ModNames {
             boolean bracketed = m.start() > 0 && text.charAt(m.start() - 1) == '('
                     && m.end() < text.length() && (text.charAt(m.end()) == ')' || text.charAt(m.end()) == ',');
             if (bracketed) continue;
+            // "demolib is the mod's ID": the sentence is about the ID itself
+            if (text.startsWith(" is the mod's ID", m.end())) continue;
             out.append(text, last, m.start()).append(withIds ? name + " (" + id + ")" : name);
             last = m.end();
         }

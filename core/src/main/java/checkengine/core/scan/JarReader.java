@@ -203,13 +203,21 @@ public final class JarReader {
                     type = Dependency.Type.REQUIRED;
                 }
                 deps.add(new Dependency(depId, type, VersionRange.parseLenient(str(d.get("versionRange"))),
-                        Dependency.DepSide.parse(str(d.get("side"))), str(d.get("reason"))));
+                        Dependency.DepSide.parse(str(d.get("side"))), str(d.get("reason")),
+                        str(d.get("referralUrl"))));
             }
             String displayTest = str(mod.get("displayTest"));
             mods.add(new ModInfo(id, version, str(mod.get("displayName")), List.copyOf(deps),
-                    displayTest != null ? displayTest : "MATCH_VERSION"));
+                    displayTest != null ? displayTest : "MATCH_VERSION",
+                    authors(mod.get("authors") != null ? mod.get("authors") : toml.get("authors"))));
         }
         return List.copyOf(mods);
+    }
+
+    /** "authors" is one text or a list of names. */
+    private static String authors(Object o) {
+        if (!(o instanceof List<?> list)) return str(o);
+        return str(String.join(", ", list.stream().map(String::valueOf).toList()));
     }
 
     private static List<ModInfo> fabricMods(byte[] json) {

@@ -117,6 +117,7 @@ public final class HelpBundle {
                 put(zip, "mods.txt", redact.apply(modList(report)));
                 put(zip, "check-report.txt", redact.apply(report.toText()));
             }
+            put(zip, IssueForm.FILE, redact.apply(IssueForm.text(gameDir, report, newest != null)));
             Path ce = gameDir.resolve("checkengine");
             for (String name : List.of("boot-report.txt", "early-report.txt", "last-crash.txt", "scan-report.txt",
                     "startup-report.txt", "join-report.txt", PackSnapshot.FILE, PackJournal.FILE,
@@ -168,7 +169,7 @@ public final class HelpBundle {
         }
         sb.append("""
 
-                What's in here: Check Engine's reports, the mod list, logs/latest.log, the newest crash report and
+                What's in here: issue-form.txt (answers for a bug report form), Check Engine's reports, the mod list, logs/latest.log, the newest crash report and
                 config/fml.toml. Check Engine removed names, addresses and logins from this copy: the user name, PC
                 name, player names, login tokens, server addresses and IP addresses. No mods, worlds or passwords are
                 included. Nothing was sent anywhere: this zip stays on your PC until you share it.

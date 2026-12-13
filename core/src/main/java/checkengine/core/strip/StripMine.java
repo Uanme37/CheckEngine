@@ -217,6 +217,16 @@ public final class StripMine {
         }
     }
 
+    /** Whether this jar is on the list of jars to switch off at the next start. */
+    public static boolean isPending(Path modsFolder, String jar) {
+        Path file = modsFolder.getParent().resolve("checkengine").resolve(PENDING_FILE);
+        try {
+            return Files.isRegularFile(file) && Files.readAllLines(file, StandardCharsets.UTF_8).contains(jar);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** Takes {@code jars} off the switch-off list: they were put back on, so the next start must leave them. */
     public static synchronized void removePending(Path modsFolder, java.util.Collection<String> jars) {
         Path file = modsFolder.getParent().resolve("checkengine").resolve(PENDING_FILE);

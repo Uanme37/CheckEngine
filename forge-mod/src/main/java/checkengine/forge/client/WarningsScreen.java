@@ -3,6 +3,7 @@ package checkengine.forge.client;
 import checkengine.forge.BootCheck;
 import checkengine.forge.CheckEngine;
 import checkengine.core.scan.Finding;
+import checkengine.core.scan.JoinFix;
 import checkengine.core.scan.ModNames;
 import checkengine.core.scan.Quiet;
 import checkengine.core.scan.Report;
@@ -45,9 +46,18 @@ final class WarningsScreen {
         Path game = FMLPaths.GAMEDIR.get();
         Runnable back = () -> Minecraft.getInstance().setScreen(parent);
         CardScreen[] self = new CardScreen[1];
+        boolean[] joinUndone = new boolean[1];
         CardScreen screen = new CardScreen(tr("checkengine.settings.name").toUpperCase(java.util.Locale.ROOT),
-                (tab, dropped) -> spec(ce, game, fromHealth, self[0] != null && self[0].width < NARROW), back);
+                (tab, dropped) -> spec(ce, game, fromHealth, self[0] != null && self[0].width < NARROW, joinUndone[0]), back);
         self[0] = screen;
+        screen.on("joinundo", () -> {
+            try {
+                joinUndone[0] = JoinFix.undo(FMLPaths.MODSDIR.get(), ce) > 0;
+            } catch (IOException | RuntimeException e) {
+                CheckEngine.LOGGER.warn("Check Engine: join fix undo failed", e);
+            }
+            screen.refresh();
+        });
         screen.on("close", back);
         screen.on("help", () -> Minecraft.getInstance().setScreen(help(screen)));
         screen.on("quiet", () -> {
@@ -107,7 +117,7 @@ final class WarningsScreen {
         return new Card.Lever(id, tr(key), tr(key + ".note"), on, tr(on ? "checkengine.screen.on" : "checkengine.screen.off"));
     }
 
-    private static Card.Spec spec(Path ce, Path game, boolean fromHealth, boolean narrow) {
+    private static Card.Spec spec(Path ce, Path game, boolean fromHealth, boolean narrow, boolean joinUndone) {
         List<Block> body = new ArrayList<>();
         body.add(lever("quiet", "checkengine.switch.only_problems", Quiet.onlyWhenItBreaks(ce)));
         body.add(new Card.Gap(3));
@@ -148,6 +158,19 @@ final class WarningsScreen {
             body.add(new Card.Gap(3));
             body.add(new Card.Para(byModpack == 1 ? tr("checkengine.settings.by_modpack.one")
                     : tr("checkengine.settings.by_modpack.many", byModpack), Kit.MUTED));
+        }
+        // What Join Help's "Fix it" switched off, as long as it can still be put back
+        Report report = BootCheck.ready();
+        if (joinUndone) {
+            body.add(new Card.Gap(3));
+            body.add(new Card.Divider());
+            body.add(new Card.Gap(3));
+            body.add(new Card.Lamp(Card.LampKind.WORKED, tr("checkengine.putback.done"), Kit.TEXT, "\n" + tr("checkengine.putback.restart"), Kit.MUTED));
+        } else if (report != null && JoinFix.canUndo(FMLPaths.MODSDIR.get(), ce, report.jars())) {
+            body.add(new Card.Gap(3));
+            body.add(new Card.Divider());
+            body.add(new Card.Gap(3));
+            body.add(new Card.ListButton("joinundo", tr("checkengine.settings.join_undo"), tr("checkengine.join.undo")));
         }
         String undo = GoBack.done(ce) ? GoBack.undoSummary(ce) : null;
         if (undo != null) {

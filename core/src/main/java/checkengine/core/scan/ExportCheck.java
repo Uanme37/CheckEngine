@@ -25,6 +25,12 @@ public final class ExportCheck {
     public static final String CODE = "export";
     private static final Pattern USER_PATH = Pattern.compile("[A-Za-z]:(?:\\\\\\\\|\\\\|/)+Users(?:\\\\\\\\|\\\\|/)+([^\\\\/\"'\\s]+)");
     private static final long MAX_TEXT = 1024 * 1024;
+    /**
+     * Anyone who has one of these can act as its owner: a Discord webhook address, a Discord bot's token, a login
+     * token of the game. The finding names the files only, never the token.
+     */
+    private static final Pattern SECRET = Pattern.compile("discord(?:app)?\\.com/api/webhooks/\\d{5,}/[\\w-]{20,}"
+            + "|(?<![\\w.-])[MNO][\\w-]{23,27}\\.[\\w-]{6}\\.[\\w-]{27,}|(?<![\\w.-])eyJ[\\w-]{20,}\\.eyJ[\\w-]{20,}\\.[\\w-]{20,}");
 
     /** @param kind what the files are, for the finding title; @param why what happens if they ship */
     private record Personal(String pattern, String kind, String why) {}
@@ -112,12 +118,15 @@ public final class ExportCheck {
             // The pack maker's Windows user name in configs (paths like C:\Users\Name\...).
             Set<String> names = new LinkedHashSet<>();
             List<String> withName = new ArrayList<>();
+            List<String> withSecret = new ArrayList<>();
             for (String f : overrides) {
                 if (!f.matches("(?i).*\\.(toml|json|json5|cfg|txt|properties|snbt|yml|yaml|ini|js|conf)$")) continue;
                 ZipEntry e = zip.getEntry(entryName(zip, f));
                 if (e == null || e.getSize() > MAX_TEXT) continue;
                 try (InputStream in = zip.getInputStream(e)) {
-                    Matcher m = USER_PATH.matcher(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                    String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    if (SECRET.matcher(text).find()) withSecret.add(f);
+                    Matcher m = USER_PATH.matcher(text);
                     boolean found = false;
                     while (m.find()) {
                         String user = m.group(1);
@@ -137,6 +146,22 @@ public final class ExportCheck {
                         List.copyOf(withName)));
             }
 
+            if (!withSecret.isEmpty()) {
+                out.add(new Finding(Severity.WARNING, CODE, "A login token or webhook is in " + withSecret.size() + " config file"
+                        + (withSecret.size() == 1 ? "" : "s"),
+                        "Everyone who downloads the modpack can use it as if they were you. Found in: " + sample(withSecret),
+                        "Empty that setting before you export. If the file was shared before, make a new token or webhook too.",
+                        List.copyOf(withSecret)));
+            }
+
+            // Two files that only differ in capitals: one file on Windows and Mac, two on Linux.
+            for (List<String> same : caseClashes(overrides)) {
+                out.add(new Finding(Severity.WARNING, CODE, "Two files with the same name: " + same.get(0),
+                        "Only the capitals differ: " + String.join(", ", same) + ". Windows and Mac keep just one of them, "
+                                + "Linux keeps both, so players don't all get the same modpack.",
+                        "Delete or rename one of them, then export again.", List.copyOf(same)));
+            }
+
             if (size > 200L * 1024 * 1024) {
                 out.add(new Finding(Severity.INFO, CODE, "The export is big (" + size / (1024 * 1024) + " MB of files)",
                         "Everything besides the mods is downloaded by every player.",
@@ -144,6 +169,13 @@ public final class ExportCheck {
             }
         }
         return out;
+    }
+
+    /** Files whose paths are the same except for capitals, a folder's name included. */
+    static List<List<String>> caseClashes(List<String> files) {
+        java.util.Map<String, List<String>> byName = new java.util.TreeMap<>();
+        for (String f : new LinkedHashSet<>(files)) byName.computeIfAbsent(f.toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(f);
+        return byName.values().stream().filter(l -> l.size() > 1).toList();
     }
 
     /** "overrides/config/x.toml" -> "config/x.toml"; null when it isn't in an overrides folder. */
