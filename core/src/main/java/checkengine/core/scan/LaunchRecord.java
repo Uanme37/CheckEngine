@@ -21,12 +21,24 @@ public final class LaunchRecord {
     public static final String TITLE = "title";
     /** Got into a world without ever showing the title screen: the launcher joined a world or server directly. */
     public static final String WORLD = "world";
+    /** Only as "where it is now" (0.28): the world is being saved while it closes. */
+    public static final String SAVING = "saving";
 
     /** Shared by every part of Check Engine in this game (they don't share classes): when this launch began. */
     static final String PROPERTY = "checkengine.launch.started";
 
-    /** One launch: when it began and the step it reached. */
-    public record Launch(long started, String step) {
+    /**
+     * One launch: when it began, the step its startup reached, and where it was when last written down.
+     *
+     * @param step how far startup got: loading, title, or world for a launcher's direct join. Never goes back.
+     * @param now  where the game is right now (0.28): loading, title, world or saving. Follows the player in and out
+     *             of worlds; a launch written by an older version has only {@code step}, and then this is the same.
+     */
+    public record Launch(long started, String step, String now) {
+        public Launch(long started, String step) {
+            this(started, step, step);
+        }
+
         /** Startup worked: the title screen showed, or the launcher's direct join got into a world. */
         public boolean gotIn() {
             return TITLE.equals(step) || WORLD.equals(step);
@@ -76,9 +88,23 @@ public final class LaunchRecord {
             if (current != null) {
                 p.setProperty("previous_started", current);
                 p.setProperty("previous_step", old.getProperty("step", LOADING));
+                p.setProperty("previous_now", old.getProperty("now", old.getProperty("step", LOADING)));
+                // what that launch left behind, kept here because this launch overwrites both files (0.28)
+                long was = Long.parseLong(current.strip());
+                long ended = GoodLaunch.sessionEnd(checkEngineFolder);
+                if (ended >= was) p.setProperty("previous_ended", Long.toString(ended));
+                AliveStamp.Stamp stamp = AliveStamp.read(checkEngineFolder);
+                if (stamp != null && stamp.launchStarted() == was) {
+                    p.setProperty("previous_alive", Long.toString(stamp.at()));
+                    if (stamp.answered() > 0) {
+                        p.setProperty("previous_answered", Long.toString(stamp.answered()));
+                        p.setProperty("previous_missed", Integer.toString(stamp.missed()));
+                    }
+                }
             }
             p.setProperty("started", Long.toString(started));
             p.setProperty("step", LOADING);
+            p.setProperty("now", LOADING);
             save(checkEngineFolder, p);
         } catch (IOException | RuntimeException ignored) {
             // never the reason a game doesn't start: the next launch just knows less
@@ -90,28 +116,78 @@ public final class LaunchRecord {
     public static void reached(Path checkEngineFolder, String step) {
         try {
             Properties p = load(checkEngineFolder);
-            if (p.getProperty("started") == null || step.equals(p.getProperty("step"))) return;
+            if (p.getProperty("started") == null) return;
+            if (step.equals(p.getProperty("step")) && step.equals(p.getProperty("now"))) return;
             p.setProperty("step", step);
+            p.setProperty("now", step);
             save(checkEngineFolder, p);
         } catch (IOException | RuntimeException ignored) {
             // the title-reached file still says it
         }
     }
 
+    /**
+     * Where the game is right now: {@link #TITLE}, {@link #WORLD} or {@link #SAVING}. The step startup reached is not
+     * touched. Does nothing when no launch is written down, and writes nothing when it is already so.
+     */
+    public static void now(Path checkEngineFolder, String where) {
+        try {
+            Properties p = load(checkEngineFolder);
+            if (p.getProperty("started") == null || where.equals(p.getProperty("now"))) return;
+            p.setProperty("now", where);
+            save(checkEngineFolder, p);
+        } catch (IOException | RuntimeException ignored) {
+            // the next launch just knows less about where this one was
+        }
+    }
+
+    /**
+     * When the launch before this one closed by itself (its exit note: Quit, the X button, Alt+F4, and a crash that
+     * wrote a report too), or -1 when it left none: it was stopped from outside, or it died.
+     */
+    public static long previousEnded(Path checkEngineFolder) {
+        return previousTime(checkEngineFolder, "previous_ended");
+    }
+
+    /** The last "still alive" stamp of the launch before this one, or -1 when it wrote none (under 60 s, or 0.27). */
+    public static long previousAlive(Path checkEngineFolder) {
+        return previousTime(checkEngineFolder, "previous_alive");
+    }
+
+    /** When that launch's main thread last answered the still-alive thread, or -1 when it was never asked there. */
+    public static long previousAnswered(Path checkEngineFolder) {
+        return previousTime(checkEngineFolder, "previous_answered");
+    }
+
+    /** How many checks in a row its main thread had missed at the last stamp; -1 when it was never asked. */
+    public static long previousMissed(Path checkEngineFolder) {
+        return previousTime(checkEngineFolder, "previous_missed");
+    }
+
+    private static long previousTime(Path checkEngineFolder, String key) {
+        try {
+            String at = load(checkEngineFolder).getProperty(key);
+            return at == null ? -1 : Long.parseLong(at.strip());
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
     /** This launch, or null when none is written down. */
     public static Launch current(Path checkEngineFolder) {
-        return read(load(checkEngineFolder), "started", "step");
+        return read(load(checkEngineFolder), "started", "step", "now");
     }
 
     /** The launch before this one, or null when it isn't known (first start with this version). */
     public static Launch previous(Path checkEngineFolder) {
-        return read(load(checkEngineFolder), "previous_started", "previous_step");
+        return read(load(checkEngineFolder), "previous_started", "previous_step", "previous_now");
     }
 
-    private static Launch read(Properties p, String startKey, String stepKey) {
+    private static Launch read(Properties p, String startKey, String stepKey, String nowKey) {
         try {
             String started = p.getProperty(startKey);
-            return started == null ? null : new Launch(Long.parseLong(started.strip()), p.getProperty(stepKey, LOADING));
+            String step = p.getProperty(stepKey, LOADING);
+            return started == null ? null : new Launch(Long.parseLong(started.strip()), step, p.getProperty(nowKey, step));
         } catch (RuntimeException e) {
             return null;
         }

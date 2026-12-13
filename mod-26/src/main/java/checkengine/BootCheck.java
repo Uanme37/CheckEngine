@@ -112,7 +112,15 @@ public final class BootCheck {
         // Dev runs have no early plugin: this launch is written down here (changes nothing when it already was)
         checkengine.core.scan.LaunchRecord.begin(outputFolder());
         checkengine.core.scan.GoodLaunch.hookSessionEnd(outputFolder());
+        // the still-alive stamp (0.28): own thread, one small file every 60 s
+        checkengine.core.scan.AliveStamp.start(outputFolder());
         checkengine.core.scan.GoodLaunch.settle(FMLPaths.GAMEDIR.get(), outputFolder());
+        // The game stopped suddenly (0.28): looked at once per start, in the background (it may read a log), so its
+        // launch history row is there whether or not MODPACK HEALTH is opened in this game
+        if (on(checkengine.core.scan.Modules.Part.MECHANIC)) {
+            java.nio.file.Path game = FMLPaths.GAMEDIR.get(), ce = outputFolder();
+            CompletableFuture.runAsync(() -> checkengine.core.crash.StoppedSuddenly.forTab(game, ce));
+        }
         // Go back's plan reads every jar: worked out now, in the background, so screens never wait for it
         checkengine.core.strip.GoBackPlans.refresh(FMLPaths.GAMEDIR.get(), outputFolder());
         // A world rescue ran last session: the world loaded, so turn the remove-erroring setting off again.

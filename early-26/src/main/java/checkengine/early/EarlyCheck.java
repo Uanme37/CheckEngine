@@ -59,6 +59,8 @@ public class EarlyCheck implements IDependencyLocator {
                 // The first moment of this launch (0.27): written down, and its end will be too, whatever happens next
                 checkengine.core.scan.LaunchRecord.begin(FMLPaths.GAMEDIR.get().resolve("checkengine"));
                 checkengine.core.scan.GoodLaunch.hookSessionEnd(FMLPaths.GAMEDIR.get().resolve("checkengine"));
+                // the still-alive stamp (0.28): own thread, one small file every 60 s
+                checkengine.core.scan.AliveStamp.start(FMLPaths.GAMEDIR.get().resolve("checkengine"));
                 checkengine.core.scan.GoodLaunch.settle(FMLPaths.GAMEDIR.get(),
                         FMLPaths.GAMEDIR.get().resolve("checkengine"));
                 startPackScan();

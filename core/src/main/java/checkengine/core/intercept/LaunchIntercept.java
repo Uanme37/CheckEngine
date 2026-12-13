@@ -220,6 +220,59 @@ public final class LaunchIntercept {
         return other == null ? t("stop.one", mod) : t("stop.both", mod, other);
     }
 
+    /**
+     * The last launch stopped while loading with no crash report, no exit note and no fatal line in its log (0.28).
+     * Nothing is known but that, so nothing is blamed and no search is offered: what changed since the last start
+     * that worked is listed as a fact. Never "it froze first": loading keeps the game busy on purpose.
+     */
+    static Message stoppedSuddenly(checkengine.core.crash.StoppedSuddenly.Stop stop, Changes changes) {
+        List<String> details = new ArrayList<>(suddenLines(stop));
+        Message m = new Message(Level.STOPPED, List.of(suddenText(stop)), details, changedLines(changes), List.of(), null);
+        return changes == null || m.changed().isEmpty() ? m : m.withChangedSince(checkengine.core.ui.UiText.date(changes.since()));
+    }
+
+    /** "Maybe: it froze first". Never a stronger word than Maybe. */
+    public static CrashAnswer suddenAnswer() {
+        return new CrashAnswer(checkengine.core.crash.CrashTranslator.Confidence.MAYBE, t("sudden.froze"));
+    }
+
+    /** Where it had got to and when, as one sentence. */
+    public static String suddenText(checkengine.core.crash.StoppedSuddenly.Stop stop) {
+        String date = checkengine.core.ui.UiText.date(stop.when());
+        return switch (stop.where()) {
+            case checkengine.core.scan.LaunchRecord.WORLD -> t("sudden.world", date);
+            case checkengine.core.scan.LaunchRecord.SAVING -> t("sudden.saving", date);
+            case checkengine.core.scan.LaunchRecord.TITLE -> t("sudden.title_screen", date);
+            default -> t("sudden.loading", date);
+        };
+    }
+
+    /** The lines under it: since when it didn't respond (only with "it froze first"), and always the way out. */
+    public static List<String> suddenLines(checkengine.core.crash.StoppedSuddenly.Stop stop) {
+        List<String> out = new ArrayList<>();
+        if (stop.frozeFirst()) out.add(t("sudden.unresponsive", stop.frozenMinutes()));
+        out.add(t("sudden.self"));
+        return out;
+    }
+
+    /** "Stopped suddenly: 10 Dec 20:41, in a world": the launch history row. */
+    public static String suddenRow(checkengine.core.crash.StoppedSuddenly.Stop stop) {
+        String where = switch (stop.where()) {
+            case checkengine.core.scan.LaunchRecord.WORLD -> t("sudden.where.world");
+            case checkengine.core.scan.LaunchRecord.SAVING -> t("sudden.where.saving");
+            case checkengine.core.scan.LaunchRecord.TITLE -> t("sudden.where.title");
+            default -> t("sudden.where.loading");
+        };
+        return t("sudden.row", checkengine.core.ui.UiText.date(stop.when()), where);
+    }
+
+    /** The launch before this one stopped suddenly while loading: said in the window, since this one may not get in. */
+    private static Message stoppedSuddenlyWhileLoading(Path gameDir, Path checkEngineFolder, PackSnapshot now) {
+        checkengine.core.crash.StoppedSuddenly.Stop stop = checkengine.core.crash.StoppedSuddenly.lastLaunch(gameDir, checkEngineFolder);
+        if (stop == null || !stop.whileLoading()) return null;
+        return stoppedSuddenly(stop, changedSince(PackSnapshot.load(checkEngineFolder), now, gameDir.resolve("mods")));
+    }
+
     /** Mods the loader always lists that are never jars in the mods folder. */
     private static final java.util.Set<String> LOADER_OWN = java.util.Set.of("minecraft", "forge", "neoforge");
 
@@ -421,6 +474,14 @@ public final class LaunchIntercept {
     public static Message repeatCrash(Path gameDir, Path checkEngineFolder, PackSnapshot now) {
         // Misfire round: crashes are expected and the pack is half switched off on purpose. Start the helper that
         // sets up the next round once this game closes, and stay quiet.
+        if (StripMine.running(checkEngineFolder) != null || StripMine.finished(checkEngineFolder) != null) {
+            // the search ends its launches on purpose: none of them "stopped suddenly"
+            try {
+                System.setProperty(checkengine.core.crash.StoppedSuddenly.QUIET, "true");
+            } catch (RuntimeException ignored) {
+                // then the search's own state is asked again later
+            }
+        }
         if (StripMine.running(checkEngineFolder) != null) {
             StripMineHelper.launch(gameDir, gameDir.resolve("mods"), checkEngineFolder);
             return null;
@@ -460,7 +521,9 @@ public final class LaunchIntercept {
         // No crash report from the last launch: it may have stopped while loading with only its log to say why
         // (0.27). That log is read; when it has no fatal patch line, nothing is said.
         if (crash == null || !crashedInTheLastLaunch(crash.file(), previousLaunch)) {
-            return stoppedWithNoReport(gameDir, checkEngineFolder, now);
+            Message stop = stoppedWithNoReport(gameDir, checkEngineFolder, now);
+            // 0.28: no fatal line either. Said every time; a launch the player closed left its exit note and is quiet.
+            return stop != null ? stop : stoppedSuddenlyWhileLoading(gameDir, checkEngineFolder, now);
         }
         // A random timing crash usually doesn't happen twice: launching again is the fix, so don't warn against it.
         if (Finding.TIMING_CRASH.equals(crash.main().code())) return null;

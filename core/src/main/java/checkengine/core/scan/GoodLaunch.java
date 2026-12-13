@@ -185,7 +185,7 @@ public final class GoodLaunch {
         }
     }
 
-    private static long sessionEnd(Path checkEngineFolder) {
+    static long sessionEnd(Path checkEngineFolder) {
         try {
             return Long.parseLong(Files.readString(checkEngineFolder.resolve(SESSION_END)).strip());
         } catch (IOException | RuntimeException e) {

@@ -358,6 +358,11 @@ public final class CrashDoctor {
     public static boolean crashedSinceItWorked(Path gameDir, Path checkEngineFolder) {
         long good = lastGoodStart(checkEngineFolder);
         if (good < 0) return false;
+        // A start that reached the title screen and was then stopped from outside left no crash report: it did not
+        // crash, so a crash from before it is no longer "since it last worked" (0.28). It still isn't a start that
+        // worked for anything else (Go back, the configs).
+        good = Math.max(good, checkengine.core.scan.PackSnapshot.startedAt(
+                checkEngineFolder.resolve(checkengine.core.scan.GoodLaunch.UNFINISHED)));
         Path newest = newestCrashFile(gameDir);
         return newest != null && modified(newest) > good;
     }

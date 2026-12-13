@@ -143,7 +143,16 @@ class StoppedLoadingTest {
                 [14:16:14] [main/INFO]: ModLauncher running: args [--username, Steve99, --version, forge-47.4.0]
                 [14:16:18] [main/INFO]: Found mod file forge-universal.jar of type MOD with provider MinecraftLocator
                 """, pack(false));
-        assertNull(LaunchIntercept.repeatCrash(game, ce(), pack(false)), "the player or the launcher may have closed it");
+        Message m = LaunchIntercept.repeatCrash(game, ce(), pack(false));
+        assertNotNull(m, "0.28: a stop while loading is said every time");
+        assertEquals(Level.STOPPED, m.level());
+        assertTrue(m.toText().contains("stopped suddenly while loading"), m.toText());
+        assertFalse(m.toText().contains("Demo Lib") || m.toText().contains("Demo Grease") || m.toText().contains("Demo Attributes"),
+                "no mod is named: " + m.toText());
+        assertNull(m.stripMine(), "no search is offered");
+
+        Files.writeString(ce().resolve(checkengine.core.scan.GoodLaunch.SESSION_END), Long.toString(today("14:16:50")));
+        assertNull(LaunchIntercept.repeatCrash(game, ce(), pack(false)), "the player or the launcher closed it: the exit note says so");
     }
 
     @Test

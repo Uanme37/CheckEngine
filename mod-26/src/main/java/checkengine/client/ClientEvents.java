@@ -54,13 +54,63 @@ public final class ClientEvents {
     @SubscribeEvent
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
         try {
+            checkengine.core.scan.WorldSteps.joined(BootCheck.outputFolder()); // every join (0.28)
             if (memoryRecorded || joinedDirectly) return; // a normal start: the title screen already said so
             joinedDirectly = true;
             BootCheck.launchSucceededInWorld();
+            watchMainThread();
             StartupTimer.finish(false, false);
         } catch (Throwable t) {
             CheckEngine.LOGGER.error("Check Engine: couldn't record the launch", t);
         }
+    }
+
+    // ---- 0.28: where the game is, for the launch record (world on every join, title on leaving, saving) ----
+
+    /** Leaving a world or server. */
+    @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        try {
+            if (event.getPlayer() == null) return; // sent with no player when nothing was joined
+            checkengine.core.scan.WorldSteps.left(BootCheck.outputFolder());
+        } catch (Throwable t) {
+            // never the reason the game stops
+        }
+    }
+
+    /** The game's own world starts closing: its last save. */
+    @SubscribeEvent
+    public static void onServerStopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
+        try {
+            checkengine.core.scan.WorldSteps.closingSave(BootCheck.outputFolder());
+        } catch (Throwable t) {
+            // never the reason the game stops
+        }
+    }
+
+    /** The game's own world is closed and saved. */
+    @SubscribeEvent
+    public static void onServerStopped(net.neoforged.neoforge.event.server.ServerStoppedEvent event) {
+        try {
+            checkengine.core.scan.WorldSteps.serverStopped(BootCheck.outputFolder());
+        } catch (Throwable t) {
+            // never the reason the game stops
+        }
+    }
+
+    /** The game's own world starts opening: the main thread is busy until the player is in. */
+    @SubscribeEvent
+    public static void onServerAboutToStart(net.neoforged.neoforge.event.server.ServerAboutToStartEvent event) {
+        try {
+            checkengine.core.scan.WorldSteps.joining();
+        } catch (Throwable t) {
+            // never the reason the game stops
+        }
+    }
+
+    /** The game is in: from now on the still-alive thread also asks the main thread once a minute (0.28). */
+    private static void watchMainThread() {
+        checkengine.core.scan.AliveStamp.withMainThread(BootCheck.outputFolder(), job -> Minecraft.getInstance().execute(job));
     }
 
     /**
@@ -87,10 +137,12 @@ public final class ClientEvents {
         }
         // The launcher joined a server or world directly: no title screen ever opens, so the start clock stops at the
         // first joining screen after every mod has loaded (0.27). A normal start stops it at the title screen just below.
-        if (joining(event.getNewScreen()) && StartupTimer.loaded()) {
-            StartupTimer.finish(false, false);
+        if (joining(event.getNewScreen())) {
+            checkengine.core.scan.WorldSteps.joining(); // busy on purpose until the player is in (0.28)
+            if (StartupTimer.loaded()) StartupTimer.finish(false, false);
         }
         if (!(event.getNewScreen() instanceof TitleScreen title)) return;
+        watchMainThread(); // does nothing the second time
         // Misfire: each round's result, or the answer, goes in front of everything else. 26.1 can open the title
         // screen again while ours is waiting for an answer: keep ours.
         if (StripMineScreens.open && event.getCurrentScreen() == StripMineScreens.showing) {

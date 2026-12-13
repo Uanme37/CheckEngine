@@ -32,6 +32,7 @@
   "checkengine.changes.updated": "%s updated",
   "checkengine.changes.went_back": "%s went back a version",
   "checkengine.changes.removed": "%s removed",
+  "checkengine.changes.bring_back": "%s can be brought back",
   "checkengine.changes.config": "1 config file",
   "checkengine.changes.configs": "%s config files",
   "checkengine.crash.go_back": "Go back",

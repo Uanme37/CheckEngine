@@ -133,6 +133,27 @@ class CrashDoctorTest {
     }
 
     /**
+     * 0.28: a start that reached the title screen and was then stopped from outside left no crash report. A crash
+     * from before it is no longer "crashed since it last worked"; a crash after it still is.
+     */
+    @Test
+    void aKilledStartThatReachedTheTitleClearsTheRedHeadline() throws IOException {
+        long now = System.currentTimeMillis();
+        goodStart(now - 3_600_000);                                   // worked an hour ago
+        crash("crash-2026-12-02_11.30.00-client.txt", 1_800_000);     // crashed half an hour ago
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()));
+
+        // twenty minutes ago: reached the title screen, then killed. Filed as unfinished, not as worked.
+        new checkengine.core.scan.PackSnapshot("2026-12-02T11:34", "1.21.1", "21.1.251", new java.util.TreeMap<>())
+                .save(ce(), checkengine.core.scan.GoodLaunch.UNFINISHED, now - 1_200_000);
+        assertFalse(CrashDoctor.crashedSinceItWorked(game, ce()), "a killed start is not a crash");
+        assertEquals(now - 3_600_000, CrashDoctor.lastGoodStart(ce()), "and it is still not the last start that worked");
+
+        crash("crash-2026-12-02_12.10.00-client.txt", 600_000);        // a crash after it
+        assertTrue(CrashDoctor.crashedSinceItWorked(game, ce()), "red again");
+    }
+
+    /**
      * 2026-12-01: the last good start is the time stored inside its file. A restored copy of the file (a newer file
      * date) must not change the answer. Older files without the stored time still go by the file's date.
      */

@@ -49,7 +49,9 @@ final class HubScreen {
                         LastCrash crash, boolean crashedSince, boolean crashFineSince, SortableList<ModRows> mods, boolean scanned, int modCount,
                         ModNames names, String modpack, checkengine.core.scan.TitleButtonState state,
                         java.util.Set<String> hidden, boolean newSinceGoBack,
-                        checkengine.core.crash.NoReportStop.Shown stop) {
+                        checkengine.core.crash.NoReportStop.Shown stop,
+                        checkengine.core.crash.StoppedSuddenly.Stop sudden,
+                        List<checkengine.core.crash.StoppedSuddenly.Stop> stops) {
         /** Still there and not hidden with Don't show again: what the Health tab and the tab's number count. */
         List<WarningLog.Entry> openWarnings() {
             return warnings.stream().filter(e -> e.stillThere() && !hidden.contains(e.key())).toList();
@@ -119,6 +121,9 @@ final class HubScreen {
         // Worked out in the background since the game started: reading every jar here would freeze the screen
         GoBack.Plan plan = checkengine.core.strip.GoBackPlans.now();
         LastCrash crash = BootCheck.on(checkengine.core.scan.Modules.Part.MECHANIC) ? CrashDoctor.latest(game, ce) : null; // the same latest crash as the header
+        // read before the history, which it adds itself to the first time
+        checkengine.core.crash.StoppedSuddenly.Stop sudden = BootCheck.on(checkengine.core.scan.Modules.Part.MECHANIC)
+                ? checkengine.core.crash.StoppedSuddenly.forTab(game, ce) : null;
         return new Data(StartupTimes.load(ce), launches, LaunchHistory.slower(launches), plan,
                 plan == null && checkengine.core.strip.GoBackPlans.working(), GoBack.done(ce) ? GoBack.undoSummary(ce) : null,
                 WarningLog.entries(ce), crash, CrashDoctor.crashedSinceItWorked(game, ce), CrashDoctor.startedFineSince(ce, crash), list, report != null, rows.size(),
@@ -130,7 +135,10 @@ final class HubScreen {
                 GoBack.newSince(ce, plan),
                 // the launch before this one stopped while loading and left no crash report (0.27)
                 BootCheck.on(checkengine.core.scan.Modules.Part.MECHANIC)
-                        ? checkengine.core.crash.NoReportStop.forTab(game, ce, report == null ? null : report.jars()) : null);
+                        ? checkengine.core.crash.NoReportStop.forTab(game, ce, report == null ? null : report.jars()) : null,
+                // the launch before this one stopped suddenly (0.28). Not part of stepping aside for another crash
+                // helper: no crash report exists, so nothing else explains it.
+                sudden, checkengine.core.crash.StoppedSuddenly.history(ce));
     }
 
     // ---- the screen ----
@@ -165,7 +173,7 @@ final class HubScreen {
         tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.warnings.name"), open > 0 ? Long.toString(open) : null),
                 tab == WARNINGS ? warnings(d) : List.of()));
         // Last crash only when there is one: an empty tab is one tab too many on a narrow screen
-        if (d.crash() != null || d.stop() != null) tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.health.tab.crash")),
+        if (d.crash() != null || d.stop() != null || d.sudden() != null) tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.health.tab.crash")),
                 tab == LAST_CRASH ? lastCrash(d) : List.of()));
         List<Card.Button> left = new ArrayList<>();
         left.add(new Card.Button("settings", tr("checkengine.settings.name")));
@@ -216,6 +224,13 @@ final class HubScreen {
             }
             out.add(new Card.Lamps(last.size() == 1 ? tr("checkengine.health.launch") : tr("checkengine.health.launches", last.size()), lamps));
         }
+        // The game stopped suddenly (0.28): one line per stop on record, newest first. They stay.
+        if (!d.stops().isEmpty()) {
+            out.add(new Card.Gap(4));
+            for (int i = d.stops().size() - 1; i >= Math.max(0, d.stops().size() - 3); i--) {
+                out.add(new Card.Lamp(Card.LampKind.WARNING, checkengine.core.intercept.LaunchIntercept.suddenRow(d.stops().get(i)), Kit.MUTED));
+            }
+        }
         // What changed since the modpack last worked: one row that opens the Go back tab.
         if (d.canGoBack()) {
             GoBack.Plan p = d.plan();
@@ -225,7 +240,9 @@ final class HubScreen {
             List<String> parts = new ArrayList<>();
             if (added > 0) parts.add(tr("checkengine.changes.new", added));
             if (updated > 0) parts.add(tr("checkengine.changes.updated", updated));
-            if (removed > 0) parts.add(tr("checkengine.changes.removed", removed));
+            // only what Go back can bring back is counted here, so the row says so (the update screen counts every
+            // removed mod, 0.28)
+            if (removed > 0) parts.add(tr("checkengine.changes.bring_back", removed));
             if (configs > 0) parts.add(configs == 1 ? tr("checkengine.changes.config") : tr("checkengine.changes.configs", configs));
             out.add(new Card.Gap(5));
             out.add(new Card.Row("changes", n == 1 ? tr("checkengine.crash.changes.one") : tr("checkengine.crash.changes.many", n),
@@ -342,6 +359,19 @@ final class HubScreen {
                     "\n" + checkengine.core.intercept.LaunchIntercept.stopText(stop.mod(), stop.other()) + "\n" + checkengine.core.text.Lang.get("window.stop.when", checkengine.core.ui.UiText.date(stop.when())), Kit.MUTED));
             out.add(new Card.Gap(4));
             out.add(new Card.Para(tr("checkengine.health.stop.note"), Kit.MUTED));
+            if (crash == null) return out;
+            out.add(new Card.Gap(8));
+        }
+        checkengine.core.crash.StoppedSuddenly.Stop sudden = d.sudden();
+        if (sudden != null) {
+            // no crash report and no reason in the log: where it had got to and when, nothing more
+            StringBuilder more = new StringBuilder("\n").append(checkengine.core.intercept.LaunchIntercept.suddenText(sudden));
+            if (sudden.frozeFirst()) more.append("\n").append(checkengine.core.intercept.LaunchIntercept.suddenAnswer().line());
+            for (String line : checkengine.core.intercept.LaunchIntercept.suddenLines(sudden)) more.append("\n").append(line);
+            out.add(new Card.Lamp(Card.LampKind.WARNING, checkengine.core.text.Lang.get("window.sudden.title"), Kit.TEXT, more.toString(), Kit.MUTED));
+            out.add(new Card.Gap(4));
+            out.add(new Card.Para(checkengine.core.text.Lang.get("window.sudden.note"), Kit.MUTED));
+            // an older crash is still on record under it, said as an earlier game
             if (crash == null) return out;
             out.add(new Card.Gap(8));
         }
