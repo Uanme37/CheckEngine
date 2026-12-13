@@ -42,11 +42,30 @@ public final class GameLog {
         } catch (IOException e) {
             return null;
         }
+        // 26.1 loading crashes: the log never says where the report was saved, but both carry the report's UUID
+        String uuid = uuidOf(crashFile);
         for (Path f : files) {
             String text = read(f);
-            if (text != null && text.contains(name)) return text;
+            if (text == null) continue;
+            if (text.contains(name) || uuid != null && text.contains(UUID_LOG_LINE + uuid)) return text;
         }
         return null;
+    }
+
+    /** What the loader logs as it starts writing a crash report, right before the UUID. */
+    static final String UUID_LOG_LINE = "Preparing crash report with UUID ";
+    private static final java.util.regex.Pattern REPORT_UUID = java.util.regex.Pattern.compile(
+            "(?m)^\\s*Crash Report UUID: ([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\\s*$");
+
+    /** The "Crash Report UUID" a crash report carries, or null (older loaders don't write one). */
+    static String uuidOf(Path crashFile) {
+        try {
+            if (Files.size(crashFile) > MAX_BYTES) return null;
+            java.util.regex.Matcher m = REPORT_UUID.matcher(new String(Files.readAllBytes(crashFile), StandardCharsets.UTF_8));
+            return m.find() ? m.group(1) : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     /** The newest {@code max} game logs (latest.log and .log.gz, not debug logs), newest first. */

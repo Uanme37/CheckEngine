@@ -181,7 +181,7 @@ final class StripMineScreens {
                     : roundsToGo("checkengine.find.nocrash.next", roundsAfter, s.round() + 1), Kit.TEXT));
             stopRow(body);
             CardScreen[] self = new CardScreen[1];
-            self[0] = CardScreen.page(Kit.Icon.GREEN_LAMP, name() + ": " + tr("checkengine.find.nocrash.title"),
+            self[0] = CardScreen.page(Kit.Icon.GREEN_LAMP, name() + ": " + tr(StripMine.afterStop(BootCheck.outputFolder()) ? "checkengine.find.nocrash.title.stop" : "checkengine.find.nocrash.title"),
                     tr("checkengine.find.round", s.round()) + ", " + (after <= 1 ? tr("checkengine.find.suspects.found")
                             : tr("checkengine.find.suspects", after)), Kit.GREEN, body,
                     List.of(button("quit", "checkengine.screen.quit")), true, List.of(), () -> askStop(self[0], title));
@@ -251,11 +251,12 @@ final class StripMineScreens {
                 // just the jar
             }
             List<String> plan = off;
-            body.add(new Card.Lamp(Card.LampKind.WORKED, found, Kit.TEXT, "\n" + (s.crash().isEmpty()
-                    ? tr("checkengine.find.result.mod.nocrash") : tr("checkengine.find.result.crash", checkengine.core.strip.StripMine.crashWithNames(s.crash(), mods()))), Kit.MUTED,
+            boolean afterStop = StripMine.afterStop(BootCheck.outputFolder());
+            body.add(new Card.Lamp(Card.LampKind.WORKED, StripMine.modName(mods(), found), Kit.TEXT, "\n" + (s.crash().isEmpty()
+                    ? tr("checkengine.find.result.mod.nocrash") : tr(afterStop ? "checkengine.find.result.stop" : "checkengine.find.result.crash", checkengine.core.strip.StripMine.crashWithNames(s.crash(), mods()))), Kit.MUTED,
                     "\n" + rounds + " " + tr("checkengine.find.result.mods_back"), Kit.MUTED));
             part(body, tr("checkengine.crash.tab.fix"), plan.size() > 1 ? tr("checkengine.find.fix.mod.with", plan.size() - 1)
-                    : tr("checkengine.find.fix.mod"), tr("checkengine.find.fix.mod.or"));
+                    : tr("checkengine.find.fix.mod"), tr(afterStop ? "checkengine.find.fix.mod.or.stop" : "checkengine.find.fix.mod.or"));
             left.add(button("fix", "checkengine.find.fix.mod.button"));
             fix = () -> {
                 done.run();

@@ -12,26 +12,37 @@ import java.util.Set;
  * The modpack maker's switches for Check Engine's parts, in config/checkengine-pack.properties. A missing key means on,
  * so a modpack that doesn't know about them behaves as before. A switch only stops what players see and what the part
  * starts by itself: recording what worked, and finishing a search or a Go back already running, never stop.
+ *
+ * <p>Each switch also answers to the name it had up to 0.26 (ignition, mechanic, ...), so a file written for an older
+ * version keeps working. When a file has both names, the new one decides.
  */
 public final class Modules {
     public enum Part {
-        IGNITION("ignition", "windows before the game loads, startup warnings"),
-        MECHANIC("mechanic", "the crash screen"),
-        PIT_PASS("pit_pass", "server join help"),
-        MISFIRE("misfire", "the search for the bad mod"),
-        SCRAPYARD("scrapyard", "warnings before a world loses a mod"),
-        PIT_CREW("pit_crew", "modpack maker scans, update notes");
+        IGNITION("startup_check", "ignition", "windows before the game loads, startup warnings"),
+        MECHANIC("crash_help", "mechanic", "the crash screen"),
+        PIT_PASS("join_help", "pit_pass", "server join help"),
+        MISFIRE("find_the_bad_mod", "misfire", "the search for the bad mod"),
+        SCRAPYARD("removed_mods", "scrapyard", "warnings before a world loses a mod"),
+        PIT_CREW("maker_tools", "pit_crew", "modpack maker scans, update notes");
 
         final String key;
+        final String oldKey;
         final String what;
 
-        Part(String key, String what) {
+        Part(String key, String oldKey, String what) {
             this.key = key;
+            this.oldKey = oldKey;
             this.what = what;
         }
 
+        /** The switch's name in the file. */
         public String key() {
             return key;
+        }
+
+        /** The name it had up to 0.26, still read. */
+        public String oldKey() {
+            return oldKey;
         }
     }
 
@@ -40,12 +51,15 @@ public final class Modules {
             "title_button", "title_button_pos", "go_back_configs", "mode", "step_aside");
 
     private final Set<Part> off;
+    /** Switched off under the old name only, so the report can say which line did it. */
+    private final Set<Part> offByOldKey;
     private final boolean stepAside;
     private final boolean modpackMode;
     private final List<String> unknown;
 
-    private Modules(Set<Part> off, boolean stepAside, boolean modpackMode, List<String> unknown) {
+    private Modules(Set<Part> off, Set<Part> offByOldKey, boolean stepAside, boolean modpackMode, List<String> unknown) {
         this.off = off;
+        this.offByOldKey = offByOldKey;
         this.stepAside = stepAside;
         this.modpackMode = modpackMode;
         this.unknown = unknown;
@@ -55,17 +69,25 @@ public final class Modules {
     public static Modules load(Path gameDir) {
         Properties p = gameDir == null ? new Properties() : PackInfo.settings(gameDir);
         Set<Part> off = EnumSet.noneOf(Part.class);
+        Set<Part> offByOldKey = EnumSet.noneOf(Part.class);
         for (Part part : Part.values()) {
-            if (isOff(p.getProperty(part.key))) off.add(part);
+            // The new name decides whenever its line is there, whatever it says; the old name only fills the gap.
+            String now = p.getProperty(part.key);
+            if (now != null) {
+                if (isOff(now)) off.add(part);
+            } else if (isOff(p.getProperty(part.oldKey))) {
+                off.add(part);
+                offByOldKey.add(part);
+            }
         }
         List<String> unknown = new ArrayList<>();
         for (String key : p.stringPropertyNames()) {
             boolean known = OTHER_KEYS.contains(key);
-            for (Part part : Part.values()) known |= part.key.equals(key);
+            for (Part part : Part.values()) known |= part.key.equals(key) || part.oldKey.equals(key);
             if (!known) unknown.add(key);
         }
         unknown.sort(null);
-        return new Modules(off, !isOff(p.getProperty("step_aside")), isModpackMode(p), List.copyOf(unknown));
+        return new Modules(off, offByOldKey, !isOff(p.getProperty("step_aside")), isModpackMode(p), List.copyOf(unknown));
     }
 
     public boolean on(Part part) {
@@ -111,7 +133,8 @@ public final class Modules {
     public String reportBlock(List<String> steppedAside) {
         StringBuilder sb = new StringBuilder("Switches in effect (config/" + PackInfo.FILE + "):\n");
         for (Part part : Part.values()) {
-            sb.append("  ").append(part.key).append(": ").append(on(part) ? "on" : "OFF, set in the file")
+            sb.append("  ").append(part.key).append(": ").append(on(part) ? "on"
+                            : offByOldKey.contains(part) ? "OFF, set in the file as " + part.oldKey : "OFF, set in the file")
                     .append(" (").append(part.what).append(")\n");
         }
         sb.append("  mode: ").append(modpackMode ? "modpack (players only see what stops the game, and crashes)"

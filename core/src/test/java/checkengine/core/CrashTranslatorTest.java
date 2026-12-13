@@ -1,6 +1,7 @@
 package checkengine.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import checkengine.core.crash.CrashTranslator;
@@ -275,7 +276,11 @@ class CrashTranslatorTest {
                 """);
         assertEquals("mixin-conflict", f.get(0).code());
         assertTrue(f.get(0).detail().contains("belongs to epicfight."), f.get(0).detail());
-        assertTrue(f.get(0).fix().startsWith("Update epicfight."));
+        // The one mod the report names is the mod that broke, not the cause: no blame, no "remove it".
+        assertEquals("epicfight's code patch failed", f.get(0).title());
+        assertTrue(f.get(0).detail().contains("another mod may be the cause"), f.get(0).detail());
+        assertFalse(f.get(0).fix().toLowerCase().contains("remove"), f.get(0).fix());
+        assertFalse(f.get(0).fix().contains("Update epicfight"), f.get(0).fix());
     }
 
     @Test
@@ -386,7 +391,7 @@ class CrashTranslatorTest {
     }
 
     @Test
-    void mixinCrashNamesBothModsWhenTheOtherIsKnown() {
+    void mixinCrashDoesNotGuessAClashPartnerFromTheStackTrace() {
         List<Finding> f = translate("""
                 Description: Initializing game
 
@@ -398,8 +403,27 @@ class CrashTranslatorTest {
                 	Suspected Mods: Sodium (sodium), BetterFpsDist (betterfpsdist)
                 """);
         assertEquals("mixin-conflict", f.get(0).code());
-        assertEquals("Two mods changed the same game code: BetterFpsDist (betterfpsdist) and Sodium (sodium)",
-                f.get(0).title());
+        // Sodium only patched the same class further up the stack: a guess, so it is not named as the partner.
+        assertEquals("BetterFpsDist (betterfpsdist)'s code patch failed", f.get(0).title());
+        assertFalse(f.get(0).detail().contains("because Sodium"), f.get(0).detail());
+        assertFalse(f.get(0).fix().contains("Sodium"), f.get(0).fix());
+        assertFalse(f.get(0).fix().toLowerCase().contains("remove"), f.get(0).fix());
+    }
+
+    @Test
+    void mixinCrashNamesBothModsOnlyWhenTheReportItselfNamesBoth() {
+        List<Finding> f = translate("""
+                Description: Initializing game
+
+                org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+                	at net.minecraft.client.main.Main.main(Main.java:182) ~[forge-47.4.4.jar:?] {re:mixin}
+                Caused by: org.spongepowered.asm.mixin.injection.throwables.InjectionError: Critical injection failure: Redirector redirectDamage(F)Z in demogadgets.mixins.json:PlayerMixin from mod demogadgets failed injection check, (0/1) succeeded. @Redirect conflict, already redirected by demomachines.mixins.json:PlayerMixin->@Redirect::handleDamage(F)Z
+
+                A detailed walkthrough of the error, its code path and all known details is as follows:
+                	Suspected Mods: NONE
+                """);
+        assertEquals("mixin-conflict", f.get(0).code());
+        assertEquals("Two mods changed the same game code: demogadgets and demomachines", f.get(0).title());
         assertTrue(f.get(0).fix().startsWith("Update both"), f.get(0).fix());
     }
 

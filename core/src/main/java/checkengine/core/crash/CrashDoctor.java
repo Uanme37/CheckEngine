@@ -57,10 +57,18 @@ public final class CrashDoctor {
      * @param culprit   the id of the mod it happened in, or null
      * @param culpritVersion that mod's version in the crash report's mod list, or null
      * @param beforeInstall whether it happened before Check Engine was installed (first launch with it)
+     * @param earlier   whether it is older than the launch before this one: "an earlier game crashed", not "the
+     *                  last game". Said once in the log and kept in the Last crash tab; never opens by itself
      */
     public record LastCrash(Path file, String when, CrashTranslator.Explanation explained, Changes changes,
                             List<CrashLines.KeyLine> keyLines, String culprit, String culpritVersion,
-                            boolean beforeInstall) {
+                            boolean beforeInstall, boolean earlier) {
+        public LastCrash(Path file, String when, CrashTranslator.Explanation explained, Changes changes,
+                         List<CrashLines.KeyLine> keyLines, String culprit, String culpritVersion,
+                         boolean beforeInstall) {
+            this(file, when, explained, changes, keyLines, culprit, culpritVersion, beforeInstall, false);
+        }
+
         /** The most useful finding: what to show in one line. */
         public Finding main() {
             return explained.findings().get(0);
@@ -92,11 +100,40 @@ public final class CrashDoctor {
 
         /** The same crash with what changed since the pack last worked (known once the pack scan is done). */
         public LastCrash withChanges(Changes changes) {
-            return new LastCrash(file, when, explained, changes, keyLines, culprit, culpritVersion, beforeInstall);
+            return new LastCrash(file, when, explained, changes, keyLines, culprit, culpritVersion, beforeInstall,
+                    earlier);
         }
 
         LastCrash asBeforeInstall() {
-            return new LastCrash(file, when, explained, changes, keyLines, culprit, culpritVersion, true);
+            return new LastCrash(file, when, explained, changes, keyLines, culprit, culpritVersion, true, earlier);
+        }
+
+        LastCrash asEarlier() {
+            return new LastCrash(file, when, explained, changes, keyLines, culprit, culpritVersion, beforeInstall, true);
+        }
+
+        /**
+         * For a "Missing mod: X" answer: X, when X is installed now (on its own or packed inside another jar). The
+         * answer is out of date then, and gets one quiet line instead of a screen. Null when it still holds, when
+         * it is another kind of answer, or when the scan isn't known.
+         */
+        public String missingModNowInstalled(Report report) {
+            Finding f = main();
+            String prefix = "Missing mod: ";
+            if (report == null || report.jars().isEmpty() || !Finding.MISSING_DEPENDENCY.equals(f.code())
+                    || !f.title().startsWith(prefix)) {
+                return null;
+            }
+            String mod = f.title().substring(prefix.length()).strip();
+            int space = mod.indexOf(' ');
+            if (space > 0) mod = mod.substring(0, space); // "balm (3 mods need it)"
+            if (mod.isEmpty()) return null;
+            for (ModJar j : report.jars()) {
+                if (j.kind() == ModJar.Kind.BROKEN) continue;
+                for (ModInfo m : j.mods()) if (m.modId().equals(mod)) return mod;
+                for (ModInfo m : j.nestedMods()) if (m.modId().equals(mod)) return mod;
+            }
+            return null;
         }
 
         /**
@@ -218,6 +255,7 @@ public final class CrashDoctor {
         public String toText() {
             StringBuilder sb = new StringBuilder(beforeInstall
                     ? "Check Engine: before Check Engine was installed, the game crashed (" + when + ")\n"
+                    : earlier ? "Check Engine: an earlier game crashed (" + when + ")\n"
                     : "Check Engine: your last game crashed (" + when + ")\n");
             sb.append("Crash report: ").append(file).append("\n\n");
             if (changes != null && !changes.isEmpty()) {
@@ -243,6 +281,10 @@ public final class CrashDoctor {
             if (started != null) {
                 crash = find(gameDir, Long.parseLong(started), state.getProperty("last_shown"));
                 if (crash != null && startedFineSince(checkEngineFolder, crash)) crash = null;
+                // "The last game" is the launch before this one, taken from the launch record, which every launch
+                // writes at its first moment. A report from before that launch began is still worth one mention,
+                // as what it is: an earlier game. Times come from inside the record, never from a file's date.
+                if (crash != null && olderThanTheLastLaunch(checkEngineFolder, crash)) crash = crash.asEarlier();
             } else {
                 // First launch with Check Engine: the player may have installed it because the game just crashed.
                 LastCrash before = find(gameDir, System.currentTimeMillis() - BEFORE_INSTALL_WINDOW, null);
@@ -255,6 +297,15 @@ public final class CrashDoctor {
         if (crash != null) state.setProperty("last_shown", crash.file().getFileName().toString());
         save(checkEngineFolder, state);
         return crash;
+    }
+
+    /**
+     * Whether this crash report was written before the launch before this one began. False when that launch isn't
+     * known (first start with 0.27, or the early part didn't run): then it counts as the last game, as before.
+     */
+    static boolean olderThanTheLastLaunch(Path checkEngineFolder, LastCrash crash) {
+        checkengine.core.scan.LaunchRecord.Launch previous = checkengine.core.scan.LaunchRecord.previous(checkEngineFolder);
+        return previous != null && previous.started() > 0 && modified(crash.file()) < previous.started();
     }
 
     /**
@@ -330,6 +381,19 @@ public final class CrashDoctor {
             return Files.isDirectory(dir) ? Files.getLastModifiedTime(dir).toMillis() : -1;
         } catch (IOException e) {
             return -1;
+        }
+    }
+
+    /**
+     * As {@link #latest(Path)}, marked as an earlier game when it is older than the launch before this one, so the
+     * Last crash tab says "An earlier game crashed" and not "Your last game crashed" (0.27).
+     */
+    public static LastCrash latest(Path gameDir, Path checkEngineFolder) {
+        LastCrash crash = latest(gameDir);
+        try {
+            return crash != null && olderThanTheLastLaunch(checkEngineFolder, crash) ? crash.asEarlier() : crash;
+        } catch (RuntimeException e) {
+            return crash;
         }
     }
 

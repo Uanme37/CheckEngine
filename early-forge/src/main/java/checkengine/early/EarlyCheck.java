@@ -70,6 +70,9 @@ public class EarlyCheck implements IDependencyLocator {
         LaunchIntercept.Message repeat;
         List<LoadBlockers.Blocker> rules;
         try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.holding("early check")) {
+            // The first moment of this launch (0.27): written down, and its end will be too, whatever happens next
+            checkengine.core.scan.LaunchRecord.begin(FMLPaths.GAMEDIR.get().resolve("checkengine"));
+            checkengine.core.scan.GoodLaunch.hookSessionEnd(FMLPaths.GAMEDIR.get().resolve("checkengine"));
             checkengine.core.scan.GoodLaunch.settle(FMLPaths.GAMEDIR.get(),
                     FMLPaths.GAMEDIR.get().resolve("checkengine"));
             startPackScan();
@@ -92,7 +95,8 @@ public class EarlyCheck implements IDependencyLocator {
             rules = DependencyRules.check(mods, nestedMods(scan));
         }
         if (rules.isEmpty()) {
-            LOGGER.info("Check Engine: nothing will stop loading");
+            // only what was checked (0.27): Forge's own requirement rules, not the mods' code
+            LOGGER.info("Check Engine: requirements checked: no mod is missing and no version is refused");
             Files.deleteIfExists(report);
             if (repeat != null) intercept(repeat, folder); // the last launch crashed and nothing changed: it will again
             else settings(folder, 17);
@@ -113,7 +117,7 @@ public class EarlyCheck implements IDependencyLocator {
         }
         if (StripMine.running(folder) != null) {
             // A Misfire round: mods are off on purpose, so advice about them would only mislead. Forge decides.
-            LOGGER.warn("Check Engine: Misfire test round, some mods are switched off on purpose");
+            LOGGER.warn("Check Engine: Find the Bad Mod test round, some mods are switched off on purpose");
             return;
         }
         // Ignition off: nothing from Check Engine. Forge's own check stops the game by itself.
@@ -138,6 +142,8 @@ public class EarlyCheck implements IDependencyLocator {
         LOGGER.warn("Check Engine: {}", message.toText().replace('\n', ' '));
         LaunchIntercept.Choice choice = LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get());
         logLetters();
+        String stoodOpen = LaunchIntercept.windowLine();
+        if (stoodOpen != null) LOGGER.info("Check Engine: {}", stoodOpen);
         if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);
@@ -169,8 +175,15 @@ public class EarlyCheck implements IDependencyLocator {
     /** Service jars in the mods folder other than this one (e.g. Sinytra Connector) can add mods after we run. */
     private static boolean otherPluginsMayAddMods() {
         List<Path> others = ModDirTransformerDiscoverer.allExcluded().stream().filter(p -> !isCheckEngine(p)).toList();
-        if (!others.isEmpty()) LOGGER.info("Check Engine: other plugin jars: {}", others);
-        return !others.isEmpty();
+        // A plugin jar known to add no mod but itself can't make "X is missing" wrong: it no longer silences the
+        // window (0.27). One nobody checked still does, and so does Sinytra Connector (it is not on that list).
+        List<Path> mayAdd = others.stream().filter(p -> !checkengine.core.scan.PluginJars.addsNoOtherMods(p)).toList();
+        if (!others.isEmpty()) {
+            LOGGER.info("Check Engine: other plugin jars: {} (may add mods: {})",
+                    others.stream().map(p -> String.valueOf(p.getFileName())).toList(),
+                    mayAdd.stream().map(p -> String.valueOf(p.getFileName())).toList());
+        }
+        return !mayAdd.isEmpty();
     }
 
     /** True for this jar (any copy or version of it). */
@@ -255,6 +268,8 @@ public class EarlyCheck implements IDependencyLocator {
         LOGGER.warn("Check Engine: {}", w.toText());
         LaunchIntercept.Choice choice = LaunchIntercept.askSetting(w, folder);
         logLetters();
+        String stoodOpen = LaunchIntercept.windowLine();
+        if (stoodOpen != null) LOGGER.info("Check Engine: {}", stoodOpen);
         if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);

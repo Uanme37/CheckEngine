@@ -183,6 +183,10 @@ final class WarningsScreen {
         List<Block> body = new ArrayList<>();
         body.add(new Card.Heading(tr("checkengine.goback.what_changes")));
         body.add(new Card.Para(undo + ".", Kit.TEXT));
+        // every mod it would move, by name, read from the mods folder as it is now: nothing is switched unseen
+        for (String line : GoBack.putBackLines(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder())) {
+            body.add(new Card.Para(line, Kit.TEXT));
+        }
         body.add(new Card.Para(tr("checkengine.settings.putback.what"), Kit.MUTED));
         body.add(new Card.Gap(5));
         // the .disabled words only when there are old versions to switch off again
@@ -193,25 +197,48 @@ final class WarningsScreen {
                 List.of(new Card.Button("close", tr("checkengine.screen.cancel"))), cancel) // not "Back": beside "Put it back" it reads alike
                 .on("close", cancel)
                 .on("putback", () -> {
-                    String text;
+                    List<Block> said = new ArrayList<>();
                     boolean putOk = true;
+                    // amber when a mod is still on until the next start: it is not "back to how you had it" yet
+                    boolean all = true;
                     try {
-                        List<String> done = GoBack.putBack(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
+                        GoBack.PutBackResult done = GoBack.putBackNow(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
                         checkengine.core.strip.GoBackPlans.refresh(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
-                        text = done.isEmpty() ? tr("checkengine.settings.putback.nothing") : done.size() == 1
-                                ? tr("checkengine.putback.done_count.one") : tr("checkengine.putback.done_count.many", done.size());
+                        said.addAll(putBackSaid(done, tr("checkengine.settings.putback.nothing")));
+                        all = done.complete();
                     } catch (IOException | RuntimeException e) {
                         CheckEngine.LOGGER.warn("Check Engine: couldn't put it back", e);
-                        text = tr("checkengine.putback.failed", checkengine.core.ui.Problem.say(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "put it back", e));
+                        said.add(new Card.Para(tr("checkengine.putback.failed", checkengine.core.ui.Problem.say(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "put it back", e)), Kit.TEXT));
                         putOk = false;
                     }
-                    Minecraft.getInstance().setScreen(CardScreen.page(putOk ? Kit.Icon.GREEN_LAMP : Kit.Icon.RED_LAMP, tr("checkengine.putback.name"),
-                            tr("checkengine.putback.sub"), putOk ? Kit.GREEN : Kit.RED,
-                            List.of(new Card.Para(text, Kit.TEXT), new Card.Gap(1), new Card.Para(tr("checkengine.putback.restart"), Kit.MUTED)),
+                    said.add(new Card.Gap(1));
+                    said.add(new Card.Para(tr("checkengine.putback.restart"), Kit.MUTED));
+                    Minecraft.getInstance().setScreen(CardScreen.page(!putOk ? Kit.Icon.RED_LAMP : all ? Kit.Icon.GREEN_LAMP : Kit.Icon.AMBER_LAMP, tr("checkengine.putback.name"),
+                            tr(all ? "checkengine.putback.sub" : "checkengine.putback.partly.sub"), !putOk ? Kit.RED : all ? Kit.GREEN : Kit.AMBER,
+                            said,
                             List.of(new Card.Button("quit", tr("checkengine.screen.quit"))), true,
                             List.of(new Card.Button("close", tr("checkengine.screen.done"))), cancel)
                             .on("quit", () -> Minecraft.getInstance().stop()).on("close", cancel));
                 });
+    }
+
+    /**
+     * What Put it back really did, one line per mod by name. "It is back to how you had it" only when it is: while a
+     * mod waits for the next start to be switched off (the game holds its file open), the page says so instead.
+     */
+    static List<Block> putBackSaid(GoBack.PutBackResult done, String nothing) {
+        List<Block> out = new ArrayList<>();
+        if (done.now().isEmpty() && done.complete()) {
+            out.add(new Card.Para(nothing, Kit.TEXT));
+            return out;
+        }
+        int n = done.said().size();
+        out.add(new Card.Para(!done.complete() ? tr("checkengine.putback.partly")
+                : n == 1 ? tr("checkengine.putback.done_count.one") : tr("checkengine.putback.done_count.many", n), Kit.TEXT));
+        for (String line : done.now()) out.add(new Card.Para(line, Kit.TEXT));
+        for (String line : done.nextStart()) out.add(new Card.Para(line, Kit.AMBER));
+        for (String line : done.left()) out.add(new Card.Para(line, Kit.AMBER));
+        return out;
     }
 
     private static String tr(String key, Object... args) {

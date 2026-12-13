@@ -126,8 +126,8 @@ if /i "%UNDO%"=="m" "%JAVA%" -jar "%JAR%" goback "%PACK%" go-mods & exit /b
 echo.
 :dig
 set "DIG="
-set /p "DIG=Not sure which mod causes it? Misfire can find it, one launch per round (y/n): "
-if /i "%DIG%"=="y" "%JAVA%" -jar "%JAR%" misfire "%PACK%"
+set /p "DIG=Not sure which mod causes it? Find the Bad Mod can find it, one launch per round (y/n): "
+if /i "%DIG%"=="y" "%JAVA%" -jar "%JAR%" findbadmod "%PACK%"
 exit /b
 
 :putback
@@ -149,8 +149,8 @@ exit /b
 :stripcheck
 findstr /b /c:"status=RUNNING" /c:"status=PENDING" "%PACK%\checkengine\strip-mine.properties" >nul 2>&1 || exit /b
 echo.
-echo A Misfire search is running for this modpack.
-"%JAVA%" -jar "%JAR%" misfire "%PACK%"
+echo A Find the Bad Mod search is running for this modpack.
+"%JAVA%" -jar "%JAR%" findbadmod "%PACK%"
 echo.
 pause
 exit

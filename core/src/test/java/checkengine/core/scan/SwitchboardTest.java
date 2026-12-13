@@ -67,8 +67,8 @@ class SwitchboardTest {
         Modules m = Modules.load(game);
         assertEquals(List.of("mechanics"), m.unknownKeys());
         String block = m.reportBlock(List.of("another crash helper mod (crash lines)"));
-        assertTrue(block.contains("pit_crew: OFF"), block);
-        assertTrue(block.contains("mechanic: on"), block);
+        assertTrue(block.contains("maker_tools: OFF, set in the file as pit_crew"), block);
+        assertTrue(block.contains("crash_help: on"), block);
         assertTrue(block.contains("mechanics"), block);
         assertTrue(block.contains("stepping aside for another crash helper mod"), block);
     }
@@ -147,8 +147,8 @@ class SwitchboardTest {
         assertEquals("This modpack has two mods", Wording.now("This pack has two mods"));
         assertEquals("The modpack's author", Wording.now("The pack's author"));
         assertEquals("MODPACK WON'T START", Wording.now("PACK WON'T START"));
-        assertEquals("Mechanic and Misfire", Wording.now("Crash Doctor and Strip Mine"));
-        assertEquals("MISFIRE FOUND IT", Wording.now("STRIP MINE FOUND IT"));
+        assertEquals("Crash Help and Find the Bad Mod", Wording.now("Crash Doctor and Strip Mine"));
+        assertEquals("FIND THE BAD MOD FOUND IT", Wording.now("STRIP MINE FOUND IT"));
         for (String same : List.of("modpack", "datapack", "pack_name=x", "checkengine-pack.properties", "Check Pack.bat",
                 "resource pack", "Resource Packs", "shader pack", "pack.png", "backpack", "pack-changed")) {
             assertEquals(same, Wording.now(same));
@@ -195,11 +195,11 @@ class SwitchboardTest {
 
     @Test
     void misfireHelpPointsToCopyForHelpWhenSwitchedOff() {
-        String normal = checkengine.core.ui.ScreenHelp.explain("Misfire", null, null).get(0);
+        String normal = checkengine.core.ui.ScreenHelp.explain("Find the Bad Mod", null, null).get(0);
         assertTrue(normal.contains("Half of the mods"), normal);
         checkengine.core.ui.ScreenHelp.misfire(false);
         try {
-            String off = checkengine.core.ui.ScreenHelp.explain("Misfire", null, null).get(0);
+            String off = checkengine.core.ui.ScreenHelp.explain("Find the Bad Mod", null, null).get(0);
             assertTrue(off.contains("Copy for help"), off);
             assertFalse(off.contains("Half of the mods"), off);
             assertTrue(checkengine.core.ui.ScreenHelp.explain("Go back", null, null).get(0).contains("last time"));
@@ -213,7 +213,7 @@ class SwitchboardTest {
         String fix = "Update your driver. " + checkengine.core.crash.CrashTranslator.findHint();
         String off = checkengine.core.crash.CrashTranslator.withoutMisfire(fix);
         assertTrue(off.contains("Copy for help"), off);
-        assertFalse(off.contains("Misfire"), off);
+        assertFalse(off.contains("Find the Bad Mod"), off);
     }
 
     /** Found in a real modpack: Go back offered to bring the settings file back after updating from 0.23. */

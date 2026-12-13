@@ -8,8 +8,8 @@ import java.util.Locale;
 /** The words every screen shares: headings in sentence case, one way to write a date, one word per way to close. */
 public final class UiText {
     /** Names that keep their capitals inside a sentence. */
-    private static final List<String> NAMES = List.of("Find the Bad Mod", "Find the Bad Config", "Crash Help", "Modpack Health", "Misfire", "Mechanic",
-            "Check Engine", "CurseForge", "Pit Stop");
+    private static final List<String> NAMES = List.of("Find the Bad Mod", "Find the Bad Config", "Crash Help", "Modpack Health",
+            "Check Engine", "CurseForge");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH);
     private static final DateTimeFormatter READ = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     /** The only words that close a screen; they always sit far right. */
@@ -17,7 +17,7 @@ public final class UiText {
 
     private UiText() {}
 
-    /** "WHAT CHANGES" -> "What changes", "MISFIRE FOUND IT" -> "Misfire found it". Text with lower case stays. */
+    /** "WHAT CHANGES" -> "What changes", "FIND THE BAD MOD FOUND IT" -> "Find the Bad Mod found it". Text with lower case stays. */
     public static String sentence(String text) {
         if (text == null || text.isEmpty() || !text.equals(text.toUpperCase(Locale.ROOT))) return text;
         String low = text.toLowerCase(Locale.ROOT);
@@ -26,7 +26,7 @@ public final class UiText {
         return out;
     }
 
-    /** What follows "Check Engine: " in a header: "your last game crashed", "Misfire found it", "Demo Modpack won't start". */
+    /** What follows "Check Engine: " in a header: "your last game crashed", "Find the Bad Mod found it", "Demo Modpack won't start". */
     public static String afterName(String text) {
         if (text == null || text.isEmpty() || !text.equals(text.toUpperCase(Locale.ROOT))) return text;
         String s = sentence(text);

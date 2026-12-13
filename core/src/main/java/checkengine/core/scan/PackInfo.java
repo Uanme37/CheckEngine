@@ -44,12 +44,12 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             # step_aside: false = Check Engine keeps its crash lines and Copy for help when another crash helper mod is installed.
             #
             # Switches, all on unless set to false. Go back and recording what worked have no switch.
-            # ignition: windows before the game loads, startup warnings. Off = the loader's own error screen only.
-            # mechanic: the crash screen after a crash.
-            # pit_pass: help when a server kicks a player.
-            # misfire: the search for the bad mod.
-            # scrapyard: warnings before a world loses a removed mod, and the backup offer after a mod goes back a version.
-            # pit_crew: /checkengine scan and the update notes screen.
+            # startup_check: windows before the game loads, startup warnings. Off = the loader's own error screen only.
+            # crash_help: the crash screen after a crash.
+            # join_help: help when a server kicks a player.
+            # find_the_bad_mod: the search for the bad mod.
+            # removed_mods: warnings before a world loses a removed mod, and the backup offer after a mod goes back a version.
+            # maker_tools: /checkengine scan and the update notes screen.
             pack_name=
             support_link=
             recommended_ram=
@@ -60,12 +60,12 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             title_button_pos=auto
             go_back_configs=true
             step_aside=true
-            ignition=true
-            mechanic=true
-            pit_pass=true
-            misfire=true
-            scrapyard=true
-            pit_crew=true
+            startup_check=true
+            crash_help=true
+            join_help=true
+            find_the_bad_mod=true
+            removed_mods=true
+            maker_tools=true
             """;
     /** Longer names don't fit the window's headline. */
     private static final int MAX_HEADLINE_NAME = 26;

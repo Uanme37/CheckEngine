@@ -72,10 +72,8 @@ public final class CrashTranslator {
     /** Mixin naming the patch that got there first: "already redirected by supplementaries.mixins.json:...". */
     private static final Pattern MIXIN_FIRST = Pattern.compile(
             "(?:already redirected by|previously written by|merged by) ([A-Za-z0-9_.$-]+)");
-    /** The game class a failed patch targets: "LVT in net/minecraft/client/renderer/LevelRenderer::m_109599_". */
     /** The jar a frame comes from: "~[player-animation-lib-forge-1.0.2-rc1+1.20.jar%23838!/:?]" -> the file name. */
     private static final Pattern FRAME_JAR = Pattern.compile("~\\[([^\\]%!]+?\\.jar)");
-    private static final Pattern MIXIN_TARGET = Pattern.compile("(net/minecraft/[A-Za-z0-9_/$]+)::");
 
     private CrashTranslator() {}
 
@@ -696,13 +694,25 @@ public final class CrashTranslator {
 
     /** For a message to a helper: the button is the player's, so it's no use to them. */
     static String withoutSearchHint(String fix) {
-        return fix == null ? null : fix.replace(findHint(), "Check Engine couldn't tell which mod did this.");
+        return fix == null ? null : fix.replace(findHint(), "Check Engine couldn't tell which mod did this.")
+                .replace(findOtherHint(), OTHER_UNKNOWN);
     }
+
+    private static final String OTHER_UNKNOWN = "Check Engine can't tell which other mod caused it.";
 
     /** The fix text when the modpack maker switched Misfire off: no button to point at, so send it to them. */
     public static String withoutMisfire(String fix) {
         return fix == null ? null : fix.replace(findHint(), "Check Engine couldn't tell which mod did this. Send "
-                + "Copy for help or the help file to the modpack's author.");
+                + "Copy for help or the help file to the modpack's author.")
+                .replace(findOtherHint(), OTHER_UNKNOWN + " Send Copy for help or the help file to the modpack's author.");
+    }
+
+    /**
+     * As {@link #findHint()} for an answer whose title already names the mod that broke: the unknown is the other
+     * mod, so it must not say "couldn't tell which mod did this" right under that name.
+     */
+    public static String findOtherHint() {
+        return checkengine.core.text.Lang.get("crash.find.other_hint", checkengine.core.text.Lang.get("crash.find.rounds"));
     }
 
     /** The fix when Crash Help can't name the mod: Find the Bad Mod finds it by switching mods off. */
@@ -837,11 +847,16 @@ public final class CrashTranslator {
                         "Update both: one of them may already have a fix for this clash. If that doesn't help, "
                                 + "remove " + culprit + " or " + rival + ".", List.of());
             }
-            return new Finding(Severity.ERROR, "mixin-conflict", "Two mods changed the same game code",
-                    "A mod's code patch (mixin) couldn't be applied, usually because another mod or a different "
-                            + "game version changed that code first." + where + suspectLine,
-                    "Update " + (culprit != null ? culprit : "the mods involved")
-                            + ". If that doesn't help, remove it or the mod it clashes with.", List.of());
+            // The report names one mod only: that's the mod that broke, not the cause, so it isn't blamed and the
+            // player isn't told to remove it.
+            return new Finding(Severity.ERROR, "mixin-conflict",
+                    culprit != null ? culprit + "'s code patch failed" : "A mod's code patch failed",
+                    "A mod's code patch (mixin) couldn't be applied. Another mod, or a different game version, may "
+                            + "have changed that code first, so another mod may be the cause." + where + suspectLine,
+                    "A mod added or updated since the game last started fine may be the cause: the Changed tab lists them. "
+                            // the title names the mod that broke: what isn't known is the OTHER mod
+                            + (culprit != null ? findOtherHint() : findHint()),
+                    List.of());
         }
         // The mod at the top of the stack isn't necessarily the one registering, so only the name itself counts here.
         Finding duplicate = duplicateRegistration(all, null, null, List.of());
@@ -957,8 +972,9 @@ public final class CrashTranslator {
     }
 
     /**
-     * The other mods in a mixin clash: the ones a log line says got there first ("already redirected by x.mixins.json",
-     * "previously written by com.x.mixin.Y"), and the ones that also patched the target class in the stack trace.
+     * The other mods in a mixin clash: only the ones a line says got there first ("already redirected by
+     * x.mixins.json", "previously written by com.x.mixin.Y"). A mod that merely patched the same class in the stack
+     * trace is a guess, and a guess is never named as the clash partner.
      */
     private static Set<String> mixinRivals(String[] lines, String all, String culpritId) {
         Set<String> out = new LinkedHashSet<>();
@@ -966,15 +982,6 @@ public final class CrashTranslator {
         while (f.find()) {
             String mod = modFromMixinRef(f.group(1));
             if (mod != null) out.add(mod);
-        }
-        Matcher t = MIXIN_TARGET.matcher(all);
-        if (t.find()) {
-            String target = t.group(1).replace('/', '.');
-            for (String l : lines) {
-                if (!l.contains(target + ".") && !l.contains(target + "(")) continue;
-                Matcher fm = FROM_MOD.matcher(l);
-                while (fm.find()) out.add(fm.group(1));
-            }
         }
         out.remove(culpritId);
         out.removeAll(NOT_CULPRITS);

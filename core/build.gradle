@@ -14,6 +14,10 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // CrashLibraryTest reads a folder outside the repo: pointing it somewhere else must run the tests again
+    inputs.property('crashLibrary', System.getenv('CHECKENGINE_CRASH_LIBRARY') ?: '')
+    // NoReportEvidenceTest reads real game logs from a folder outside the repo, the same way
+    inputs.property('evidence', System.getenv('CHECKENGINE_EVIDENCE') ?: '')
     // LangTest reads the game text files of the three versions: a change there must run the tests again
     inputs.files('../mod/src/main/resources/assets/checkengine/lang/en_us.json',
             '../mod-26/src/main/resources/assets/checkengine/lang/en_us.json',

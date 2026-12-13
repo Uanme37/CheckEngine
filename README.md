@@ -24,7 +24,7 @@ Run it with `--help` for the full list.
 
 ## For modpack makers
 Put `config/checkengine-pack.properties` in your modpack. `config/checkengine-pack.example.properties` lists every setting. You can:
-- switch parts off: `ignition`, `mechanic`, `pit_pass`, `misfire`, `scrapyard`, `pit_crew`
+- switch parts off: `startup_check`, `crash_help`, `join_help`, `find_the_bad_mod`, `removed_mods`, `maker_tools`
 - `mode=modpack`: players only see what stops the game, crashes and world backup warnings
 - `pack_name` and `support_link`: your modpack's name and where players get help
 

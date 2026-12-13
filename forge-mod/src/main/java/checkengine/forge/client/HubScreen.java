@@ -48,7 +48,8 @@ final class HubScreen {
                         GoBack.Plan plan, boolean planWorking, String undo, List<WarningLog.Entry> warnings,
                         LastCrash crash, boolean crashedSince, boolean crashFineSince, SortableList<ModRows> mods, boolean scanned, int modCount,
                         ModNames names, String modpack, checkengine.core.scan.TitleButtonState state,
-                        java.util.Set<String> hidden, boolean newSinceGoBack) {
+                        java.util.Set<String> hidden, boolean newSinceGoBack,
+                        checkengine.core.crash.NoReportStop.Shown stop) {
         /** Still there and not hidden with Don't show again: what the Health tab and the tab's number count. */
         List<WarningLog.Entry> openWarnings() {
             return warnings.stream().filter(e -> e.stillThere() && !hidden.contains(e.key())).toList();
@@ -117,7 +118,7 @@ final class HubScreen {
         list.sortBy(tr("checkengine.health.sort.name"), Comparator.comparing(r -> r.name().toLowerCase(Locale.ROOT)));
         // Worked out in the background since the game started: reading every jar here would freeze the screen
         GoBack.Plan plan = checkengine.core.strip.GoBackPlans.now();
-        LastCrash crash = BootCheck.on(checkengine.core.scan.Modules.Part.MECHANIC) ? CrashDoctor.latest(game) : null; // the same latest crash as the header
+        LastCrash crash = BootCheck.on(checkengine.core.scan.Modules.Part.MECHANIC) ? CrashDoctor.latest(game, ce) : null; // the same latest crash as the header
         return new Data(StartupTimes.load(ce), launches, LaunchHistory.slower(launches), plan,
                 plan == null && checkengine.core.strip.GoBackPlans.working(), GoBack.done(ce) ? GoBack.undoSummary(ce) : null,
                 WarningLog.entries(ce), crash, CrashDoctor.crashedSinceItWorked(game, ce), CrashDoctor.startedFineSince(ce, crash), list, report != null, rows.size(),
@@ -126,7 +127,10 @@ final class HubScreen {
                 TitleButtons.state(false),
                 report == null ? java.util.Set.of() : new java.util.HashSet<>(checkengine.core.scan.Quiet.hiddenKeys(ce,
                         BootCheck.worthShowing(report))),
-                GoBack.newSince(ce, plan));
+                GoBack.newSince(ce, plan),
+                // the launch before this one stopped while loading and left no crash report (0.27)
+                BootCheck.on(checkengine.core.scan.Modules.Part.MECHANIC)
+                        ? checkengine.core.crash.NoReportStop.forTab(game, ce, report == null ? null : report.jars()) : null);
     }
 
     // ---- the screen ----
@@ -161,7 +165,7 @@ final class HubScreen {
         tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.warnings.name"), open > 0 ? Long.toString(open) : null),
                 tab == WARNINGS ? warnings(d) : List.of()));
         // Last crash only when there is one: an empty tab is one tab too many on a narrow screen
-        if (d.crash() != null) tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.health.tab.crash")),
+        if (d.crash() != null || d.stop() != null) tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.health.tab.crash")),
                 tab == LAST_CRASH ? lastCrash(d) : List.of()));
         List<Card.Button> left = new ArrayList<>();
         left.add(new Card.Button("settings", tr("checkengine.settings.name")));
@@ -331,6 +335,16 @@ final class HubScreen {
     private static List<Block> lastCrash(Data d) {
         LastCrash crash = d.crash();
         List<Block> out = new ArrayList<>();
+        checkengine.core.crash.NoReportStop.Shown stop = d.stop();
+        if (stop != null) {
+            // no crash report, so this is what that launch's log says: the mod that failed to load, never as the cause.
+            out.add(new Card.Lamp(Card.LampKind.CRASHED, checkengine.core.intercept.LaunchIntercept.stopAnswer(stop.mod()).line(), Kit.TEXT,
+                    "\n" + checkengine.core.intercept.LaunchIntercept.stopText(stop.mod(), stop.other()) + "\n" + checkengine.core.text.Lang.get("window.stop.when", checkengine.core.ui.UiText.date(stop.when())), Kit.MUTED));
+            out.add(new Card.Gap(4));
+            out.add(new Card.Para(tr("checkengine.health.stop.note"), Kit.MUTED));
+            if (crash == null) return out;
+            out.add(new Card.Gap(8));
+        }
         out.add(new Card.Lamp(Card.LampKind.CRASHED, checkengine.core.ui.Answer.sentence(crash.main(d.names()).title(), null), Kit.TEXT, // no mod ID on screen, like Crash Help (2026-12-02)
                 "\n" + (d.crashFineSince() ? tr("checkengine.health.crash.since", checkengine.core.ui.UiText.date(crash.when()))
                         : checkengine.core.ui.UiText.date(crash.when())), Kit.MUTED)); // older than the last good start: said honestly (2026-12-01)

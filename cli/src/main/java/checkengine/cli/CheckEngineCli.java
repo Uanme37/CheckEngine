@@ -252,8 +252,7 @@ public final class CheckEngineCli {
             }
             var plan = checkengine.core.strip.GoBack.plan(game, folder);
             if (plan.isEmpty()) {
-                System.out.println("Nothing changed since the modpack last worked (or it never worked with Check Engine "
-                        + "installed).");
+                plan.nothingLines().forEach(System.out::println);
                 return 0;
             }
             if (plan.lastWorked() != null) System.out.println(plan.lastWorked());

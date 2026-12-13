@@ -18,7 +18,8 @@ public final class Answer {
      */
     public static Card.Block lamp(Confidence confidence, String word, String name) {
         Card.LampKind lamp = switch (confidence) {
-            case SURE -> Card.LampKind.WORKED;
+            // Sure about a crash is not good news: never the green tick (the word keeps its colour)
+            case SURE -> Card.LampKind.CRASHED;
             case LIKELY -> Card.LampKind.WARNING;
             default -> Card.LampKind.OFF;
         };

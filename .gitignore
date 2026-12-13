@@ -42,3 +42,6 @@ repo/
 # Minecraft dev runs
 mod/runs/
 mod-26/runs/
+
+# test output written into the working folder
+core/checkengine/

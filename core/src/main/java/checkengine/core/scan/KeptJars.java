@@ -136,6 +136,20 @@ public final class KeptJars {
         }
     }
 
+    /**
+     * Whether {@code file} is no longer the jar that was kept under {@code jarName} (another size or SHA-1). False
+     * when that jar was never kept: there is nothing to compare it with.
+     */
+    public static boolean changedSinceKept(Path checkEngineFolder, String jarName, Path file) {
+        Kept k = index(checkEngineFolder.resolve(FOLDER)).get(jarName);
+        if (k == null) return false;
+        try {
+            return Files.size(file) != k.size() || !sha1(file).equals(k.sha1());
+        } catch (IOException e) {
+            return true; // can't be read: not known to be the old jar
+        }
+    }
+
     /** Moves the jars kept in {@code pending} in place of the old set (Check Engine's own links, not player files). */
     static void promote(Path pending, Path checkEngineFolder) throws IOException {
         Path from = pending.resolve(FOLDER);

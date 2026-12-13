@@ -56,6 +56,9 @@ public class EarlyCheck implements IDependencyLocator {
             // Did the last session that reached the title screen really work (no crash after)? Settle that before
             // anything compares against the last good launch.
             try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.holding("early check")) {
+                // The first moment of this launch (0.27): written down, and its end will be too, whatever happens next
+                checkengine.core.scan.LaunchRecord.begin(FMLPaths.GAMEDIR.get().resolve("checkengine"));
+                checkengine.core.scan.GoodLaunch.hookSessionEnd(FMLPaths.GAMEDIR.get().resolve("checkengine"));
                 checkengine.core.scan.GoodLaunch.settle(FMLPaths.GAMEDIR.get(),
                         FMLPaths.GAMEDIR.get().resolve("checkengine"));
                 startPackScan();
@@ -71,7 +74,8 @@ public class EarlyCheck implements IDependencyLocator {
                 repeat = LaunchIntercept.repeatCrash(FMLPaths.GAMEDIR.get(), folder, snapshot(mods));
             }
             if (rules.isEmpty()) {
-                LOGGER.info("Check Engine: {} mod files, nothing will stop loading", mods.size());
+                // only what was checked (0.27): the loader's own requirement rules, not the mods' code
+                LOGGER.info("Check Engine: {} mod files, requirements checked: no mod is missing and no version is refused", mods.size());
                 Files.deleteIfExists(report);
                 if (repeat != null) intercept(repeat, folder); // the last launch crashed and nothing changed: it will again
                 else settings(folder, 21);
@@ -128,6 +132,8 @@ public class EarlyCheck implements IDependencyLocator {
         LOGGER.warn("Check Engine: {}", message.toText().replace('\n', ' '));
         LaunchIntercept.Choice choice = LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get());
         logLetters();
+        String stoodOpen = LaunchIntercept.windowLine();
+        if (stoodOpen != null) LOGGER.info("Check Engine: {}", stoodOpen);
         if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);
@@ -148,6 +154,8 @@ public class EarlyCheck implements IDependencyLocator {
         LOGGER.warn("Check Engine: {}", w.toText());
         LaunchIntercept.Choice choice = LaunchIntercept.askSetting(w, folder);
         logLetters();
+        String stoodOpen = LaunchIntercept.windowLine();
+        if (stoodOpen != null) LOGGER.info("Check Engine: {}", stoodOpen);
         if (choice == LaunchIntercept.Choice.QUIT) {
             LOGGER.info("Check Engine: the player chose Quit before loading");
             System.exit(0);

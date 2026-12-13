@@ -26,8 +26,21 @@ public final class StartupTimer {
         ourBus.addListener(EventPriority.LOWEST, FMLLoadCompleteEvent.class, e -> loadCompleteAt = System.currentTimeMillis());
     }
 
+    /** Whether every mod has finished loading: the next screen to open is the first one the player sees. */
+    public static boolean loaded() {
+        return loadCompleteAt > 0;
+    }
+
     /** Called once, when the title screen opens or the dedicated server is ready. */
     public static void finish(boolean server) {
+        finish(server, true);
+    }
+
+    /**
+     * As {@link #finish(boolean)}; {@code title} false = a start that skipped the title screen (the launcher joined a
+     * server or world directly), stopped at the first screen after loading (0.27).
+     */
+    public static void finish(boolean server, boolean title) {
         if (finished) return;
         finished = true;
         try {
@@ -51,7 +64,7 @@ public final class StartupTimer {
                     CheckEngine.LOGGER.warn("Check Engine: couldn't save the launch history", e);
                 }
             });
-            CheckEngine.LOGGER.info("Check Engine: {} in {} (details: {})", server ? "server ready" : "title screen",
+            CheckEngine.LOGGER.info("Check Engine: {} in {} (details: {})", server ? "server ready" : title ? "title screen" : "first screen (the title screen was skipped)",
                     StartupTimes.time(data.totalMs()), BootCheck.outputFolder().resolve(StartupTimes.REPORT_FILE));
         } catch (Exception e) {
             CheckEngine.LOGGER.warn("Check Engine: couldn't save startup times", e);

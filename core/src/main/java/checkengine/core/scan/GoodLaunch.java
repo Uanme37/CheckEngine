@@ -53,7 +53,54 @@ public final class GoodLaunch {
     /** Called on the title screen (or when the server is ready), every time: marks that startup worked. */
     public static void reachedTitle(Path checkEngineFolder) throws IOException {
         Files.createDirectories(checkEngineFolder);
-        Files.writeString(checkEngineFolder.resolve(TITLE), java.time.LocalDateTime.now().withNano(0).toString());
+        // the time itself, not the file's date: a copied or restored folder keeps it (one clock, 0.27)
+        Files.writeString(checkEngineFolder.resolve(TITLE), Long.toString(System.currentTimeMillis()));
+        LaunchRecord.reached(checkEngineFolder, LaunchRecord.TITLE);
+    }
+
+    /**
+     * A launch that skipped the title screen (the launcher joined a world or server directly) and got into the world:
+     * startup worked just the same (0.27). Whether it becomes the last start that worked is settled at the next
+     * start, as for the title screen: only when the game closed normally and left no crash report.
+     */
+    public static void reachedWorld(Path checkEngineFolder) throws IOException {
+        Files.createDirectories(checkEngineFolder);
+        Files.writeString(checkEngineFolder.resolve(TITLE), Long.toString(System.currentTimeMillis()));
+        LaunchRecord.reached(checkEngineFolder, LaunchRecord.WORLD);
+    }
+
+    /**
+     * When the title screen was last reached: the time stored in the file; for files from before 0.27 (a date and
+     * time in words), the file's date. -1 when there is no such file.
+     */
+    public static long titleAt(Path checkEngineFolder) {
+        Path file = checkEngineFolder.resolve(TITLE);
+        if (!Files.isRegularFile(file)) return -1;
+        try {
+            return Long.parseLong(Files.readString(file).strip());
+        } catch (IOException | RuntimeException e) {
+            return modified(file);
+        }
+    }
+
+    /** Set once per game, whichever part of Check Engine asks first (they don't share classes). */
+    private static final String HOOKED = "checkengine.session.hooked";
+
+    /**
+     * Call at the very start of every launch: when the game closes, {@link #sessionEnded} writes the time. Set from
+     * the first moment (0.27), so a launch that never reaches the title screen leaves its end time too.
+     */
+    public static void hookSessionEnd(Path checkEngineFolder) {
+        try {
+            synchronized (GoodLaunch.class) {
+                if (System.getProperty(HOOKED) != null) return;
+                System.setProperty(HOOKED, "true");
+            }
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> sessionEnded(checkEngineFolder),
+                    "Check Engine session end"));
+        } catch (RuntimeException ignored) {
+            // then only the configs from the title screen count
+        }
     }
 
     /** Called as the game closes (a shutdown hook set on the title screen): when this session ended. */
@@ -77,6 +124,10 @@ public final class GoodLaunch {
         clear(pending);
         ConfigCheckpoint.save(gameDir, checkEngineFolder, pending);
         String note = KeptJars.keep(gameDir.resolve("mods"), checkEngineFolder, pending);
+        // a Go back on record, and the mods are no longer as it left them: noted with this save, used when it counts
+        if (checkengine.core.strip.GoBack.movedOn(gameDir, checkEngineFolder)) {
+            Files.writeString(pending.resolve(checkengine.core.strip.GoBack.MOVED_ON), "The mods changed after Go back.\n");
+        }
         snapshot.save(pending, PackSnapshot.FILE, title); // the time inside the file is what counts
         // Dated when the title screen showed too, not when saving ended: a crash while the jars were read still counts
         Files.setLastModifiedTime(pending.resolve(PackSnapshot.FILE), java.nio.file.attribute.FileTime.fromMillis(title));
@@ -88,6 +139,14 @@ public final class GoodLaunch {
      * Safe to call more than once: the second call finds nothing.
      */
     public static Result settle(Path gameDir, Path checkEngineFolder) {
+        boolean movedOn = Files.isRegularFile(pending(checkEngineFolder).resolve(checkengine.core.strip.GoBack.MOVED_ON));
+        Result result = settleLaunch(gameDir, checkEngineFolder);
+        // an old Go back record that no longer fits the modpack is set aside (renamed), so Put it back is not offered
+        checkengine.core.strip.GoBack.tidy(gameDir, checkEngineFolder, result == Result.WORKED && movedOn);
+        return result;
+    }
+
+    private static Result settleLaunch(Path gameDir, Path checkEngineFolder) {
         Path pending = pending(checkEngineFolder);
         Path snapshot = pending.resolve(PackSnapshot.FILE);
         long changed = changedAt(checkEngineFolder);

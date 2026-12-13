@@ -26,9 +26,9 @@ public class StripMineSkipLocator implements IModFileCandidateLocator {
                     context.gameDirectory().resolve("checkengine"));
             List<String> skip = StripMine.lockedOn(mods, context.gameDirectory().resolve("checkengine"));
             for (String jar : skip) context.addLocated(mods.resolve(jar));
-            if (!skip.isEmpty()) EarlyCheck.LOGGER.info("Check Engine: Misfire round, skipping {} mods", skip.size());
+            if (!skip.isEmpty()) EarlyCheck.LOGGER.info("Check Engine: Find the Bad Mod round, skipping {} mods", skip.size());
         } catch (RuntimeException e) {
-            EarlyCheck.LOGGER.error("Check Engine: couldn't skip Misfire's switched-off mods", e);
+            EarlyCheck.LOGGER.error("Check Engine: couldn't skip the mods Find the Bad Mod switched off", e);
         }
     }
 

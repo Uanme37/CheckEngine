@@ -92,7 +92,7 @@ public final class CrashDoctorScreen extends CardScreen {
 
     private static Card.Spec spec(LastCrash crash, View v, int tab, String dropped) {
         Card.Header header = new Card.Header(Kit.Icon.RED_LAMP, tr("checkengine.crash.name"),
-                tr(crash.beforeInstall() ? "checkengine.crash.before_install" : "checkengine.crash.title"), Kit.RED,
+                tr(crash.beforeInstall() ? "checkengine.crash.before_install" : crash.earlier() ? "checkengine.crash.earlier" : "checkengine.crash.title"), Kit.RED,
                 checkengine.core.ui.ScreenHelp.CRASH_CODE, checkengine.core.ui.UiText.date(crash.when()));
         List<Card.Tab> tabs = List.of(
                 new Card.Tab(new Kit.TabLabel(tr("checkengine.crash.tab.fix")), fix(crash, v)),
@@ -488,22 +488,24 @@ public final class CrashDoctorScreen extends CardScreen {
                 () -> Minecraft.getInstance().stop())
                 .on("quit", () -> Minecraft.getInstance().stop())
                 .on("putback", () -> {
-                    String done;
+                    List<Block> said = new ArrayList<>();
                     boolean putOk = true;
+                    boolean all = true;
                     try {
-                        List<String> back = GoBack.putBack(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
+                        GoBack.PutBackResult back = GoBack.putBackNow(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
                         checkengine.core.strip.GoBackPlans.refresh(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
-                        done = back.isEmpty() ? tr("checkengine.putback.done") : back.size() == 1
-                                ? tr("checkengine.putback.done_count.one") : tr("checkengine.putback.done_count.many", back.size());
+                        said.addAll(WarningsScreen.putBackSaid(back, tr("checkengine.putback.done")));
+                        all = back.complete();
                     } catch (IOException | RuntimeException e) {
                         CheckEngine.LOGGER.warn("Check Engine: couldn't put it back", e);
-                        done = tr("checkengine.putback.failed", checkengine.core.ui.Problem.say(net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "put it back", e));
+                        said.add(new Card.Para(tr("checkengine.putback.failed", checkengine.core.ui.Problem.say(net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "put it back", e)), Kit.TEXT));
                         putOk = false;
                     }
-                    Minecraft.getInstance().setScreen(page(putOk ? Kit.Icon.GREEN_LAMP : Kit.Icon.RED_LAMP, tr("checkengine.putback.name"),
-                            tr("checkengine.putback.sub"), putOk ? Kit.GREEN : Kit.RED,
-                            List.of(new Card.Para(done, Kit.TEXT), new Card.Gap(1),
-                                    new Card.Para(tr("checkengine.putback.restart"), Kit.MUTED)),
+                    said.add(new Card.Gap(1));
+                    said.add(new Card.Para(tr("checkengine.putback.restart"), Kit.MUTED));
+                    Minecraft.getInstance().setScreen(page(!putOk ? Kit.Icon.RED_LAMP : all ? Kit.Icon.GREEN_LAMP : Kit.Icon.AMBER_LAMP, tr("checkengine.putback.name"),
+                            tr(all ? "checkengine.putback.sub" : "checkengine.putback.partly.sub"), !putOk ? Kit.RED : all ? Kit.GREEN : Kit.AMBER,
+                            said,
                             List.of(button("quit", "checkengine.screen.quit")), true, List.of(),
                             () -> Minecraft.getInstance().stop()).on("quit", () -> Minecraft.getInstance().stop()));
                 });

@@ -13,13 +13,13 @@ import org.junit.jupiter.api.Test;
 class ScreenHelpTest {
     @Test
     void headlinesGetTheirShortName() {
-        assertEquals("Mechanic", ScreenHelp.place("YOUR LAST GAME CRASHED"));
-        assertEquals("Mechanic", ScreenHelp.place("CRASHED BEFORE INSTALL"));
+        assertEquals("Crash Help", ScreenHelp.place("YOUR LAST GAME CRASHED"));
+        assertEquals("Crash Help", ScreenHelp.place("CRASHED BEFORE INSTALL"));
         assertEquals("Go back", ScreenHelp.place("GO BACK TO WHEN IT WORKED?"));
         assertEquals("Go back", ScreenHelp.place("COULDN'T GO BACK"));
-        assertEquals("Misfire", ScreenHelp.place("MISFIRE: FIND THE BAD MOD"));
+        assertEquals("Find the Bad Mod", ScreenHelp.place("MISFIRE: FIND THE BAD MOD"));
         assertEquals("Put it back", ScreenHelp.place("PUT IT BACK?"));
-        assertEquals("Ignition", ScreenHelp.place("Demo Pack won't start"));
+        assertEquals("Startup Check", ScreenHelp.place("Demo Pack won't start"));
         assertEquals("What's new", ScreenHelp.place("Demo Pack was updated"));
         assertNull(ScreenHelp.place("SOMETHING ELSE"));
         assertNull(ScreenHelp.place(null));
@@ -36,10 +36,10 @@ class ScreenHelpTest {
     @Test
     void everyTabAndCodeHasWords() {
         for (String tab : List.of("Fix", "Crash lines", "Changed", "Get help")) {
-            assertFalse(ScreenHelp.explain("Mechanic", tab, null).get(0).startsWith("This is a Check Engine"), tab);
+            assertFalse(ScreenHelp.explain("Crash Help", tab, null).get(0).startsWith("This is a Check Engine"), tab);
         }
-        for (String tab : List.of("Pit Stop", "Mods", "Go back", "Warnings", "Last crash")) {
-            assertFalse(ScreenHelp.explain("Pit Stop", tab, null).get(0).startsWith("This is a Check Engine"), tab);
+        for (String tab : List.of("Health", "Mods", "Go back", "Warnings", "Last crash")) {
+            assertFalse(ScreenHelp.explain("Modpack Health", tab, null).get(0).startsWith("This is a Check Engine"), tab);
         }
         for (String code : ScreenHelp.codes()) {
             assertTrue(ScreenHelp.explain(null, null, code).get(1).startsWith(code), code);

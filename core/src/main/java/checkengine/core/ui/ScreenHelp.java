@@ -19,12 +19,13 @@ public final class ScreenHelp {
     private static final Map<String, String> CODES = new LinkedHashMap<>();
 
     static {
-        PLACES.put("MISFIRE", "Misfire");
-        PLACES.put("WON'T START", "Ignition");
-        PLACES.put("STARTUP WILL", "Ignition");
-        PLACES.put("PROBABLY CRASH", "Ignition");
+        PLACES.put("FIND THE BAD MOD", "Find the Bad Mod");
+        PLACES.put("MISFIRE", "Find the Bad Mod"); // the screen's old headline
+        PLACES.put("WON'T START", "Startup Check");
+        PLACES.put("STARTUP WILL", "Startup Check");
+        PLACES.put("PROBABLY CRASH", "Startup Check");
         PLACES.put("WHAT IS THIS", "What is this?");
-        PLACES.put("CRASH", "Mechanic");
+        PLACES.put("CRASH", "Crash Help");
         PLACES.put("GO BACK", "Go back");
         PLACES.put("BACK TO WHEN", "Go back");
         PLACES.put("PUT IT BACK", "Put it back");
@@ -37,7 +38,8 @@ public final class ScreenHelp {
         PLACES.put("SOME BACKUPS", "World backup");
         PLACES.put("WORLDS STILL USE", "Removed mods");
         PLACES.put("COPIED", "Copied");
-        PLACES.put("PIT STOP", "Pit Stop");
+        PLACES.put("MODPACK HEALTH", "Modpack Health");
+        PLACES.put("PIT STOP", "Modpack Health"); // the screen's old headline
         PLACES.put("WARNINGS O", "Settings"); // the page's old title (WARNINGS ON / OFF)
         PLACES.put("SETTINGS", "Settings");
         PLACES.put("PROBLEMS FOUND", "Heads-up");
@@ -53,27 +55,27 @@ public final class ScreenHelp {
         PLACES.put("PROBLEM", "Report");
         PLACES.put("WARNING", "Report");
 
-        SCREENS.put("Mechanic", "Your last game crashed. This screen says why, as far as Check Engine can tell, "
+        SCREENS.put("Crash Help", "Your last game crashed. This screen says why, as far as Check Engine can tell, "
                 + "and what you can do about it.");
-        SCREENS.put("Mechanic/Fix", "The cause of the crash and the fix. The buttons below do the fix for you when "
+        SCREENS.put("Crash Help/Fix", "The cause of the crash and the fix. The buttons below do the fix for you when "
                 + "they can. Nothing happens until you press one.");
-        SCREENS.put("Mechanic/Crash lines", "The few lines from the crash report that matter. The line in amber "
+        SCREENS.put("Crash Help/Crash lines", "The few lines from the crash report that matter. The line in amber "
                 + "names the mod that was running when it crashed. That mod isn't always the cause.");
-        SCREENS.put("Mechanic/Changed", "What's different since the modpack last started and closed normally. A crash "
+        SCREENS.put("Crash Help/Changed", "What's different since the modpack last started and closed normally. A crash "
                 + "right after a change is usually caused by that change.");
-        SCREENS.put("Mechanic/Get help", "How to ask someone for help. The buttons below make a message to paste or a zip with the logs. Names, "
+        SCREENS.put("Crash Help/Get help", "How to ask someone for help. The buttons below make a message to paste or a zip with the logs. Names, "
                 + "addresses and logins are removed from the copy, and nothing is sent anywhere.");
-        SCREENS.put("Pit Stop", "Check Engine's own screen: how your modpack is doing, even when nothing is wrong.");
-        SCREENS.put("Pit Stop/Pit Stop", "How long the game took to start, and your last launches. If a start gets much "
+        SCREENS.put("Modpack Health", "Check Engine's own screen: how your modpack is doing, even when nothing is wrong.");
+        SCREENS.put("Modpack Health/Health", "How long the game took to start, and your last launches. If a start gets much "
                 + "slower, it shows what changed before it.");
-        SCREENS.put("Pit Stop/Mods", "Every mod in the modpack with its blocks, items and file size. Type to search.");
-        SCREENS.put("Pit Stop/Go back", "What changed since the modpack last worked. Go back puts the modpack as it was then. "
+        SCREENS.put("Modpack Health/Mods", "Every mod in the modpack with its blocks, items and file size. Type to search.");
+        SCREENS.put("Modpack Health/Go back", "What changed since the modpack last worked. Go back puts the modpack as it was then. "
                 + "Nothing is deleted, and Put it back undoes it.");
-        SCREENS.put("Pit Stop/Warnings", "Everything Check Engine warned about: still there, or fixed. A warning counts "
+        SCREENS.put("Modpack Health/Warnings", "Everything Check Engine warned about: still there, or fixed. A warning counts "
                 + "as fixed once a launch no longer finds it.");
-        SCREENS.put("Pit Stop/Last crash", "The last crash Check Engine explained. It stays here until a newer crash "
+        SCREENS.put("Modpack Health/Last crash", "The last crash Check Engine explained. It stays here until a newer crash "
                 + "replaces it.");
-        SCREENS.put("Misfire", "Finds the mod behind a crash by testing. Half of the mods are switched off each "
+        SCREENS.put("Find the Bad Mod", "Finds the mod behind a crash by testing. Half of the mods are switched off each "
                 + "launch, so it takes a few launches. Nothing is deleted, and every mod comes back at the end.");
         SCREENS.put("Go back", "Puts the modpack back to the last time it started and closed normally. Newer mods are "
                 + "renamed to .disabled, not deleted. Put it back undoes it.");
@@ -96,7 +98,7 @@ public final class ScreenHelp {
         SCREENS.put("What's new", "Your modpack got a new version. This lists the mods that came, went or changed.");
         SCREENS.put("Report", "The results of /checkengine scan: recipes, loot tables and quests that point at something "
                 + "that isn't there. These are items to check, not always real problems.");
-        SCREENS.put("Ignition", "Check Engine looked at the modpack before the long load started, so you don't wait "
+        SCREENS.put("Startup Check", "Check Engine looked at the modpack before the long load started, so you don't wait "
                 + "minutes for an error. You choose what happens next.");
 
         CODES.put("CE-01", "CE-01, missing mod: a mod needs another mod that isn't in the modpack.");
@@ -109,7 +111,9 @@ public final class ScreenHelp {
         CODES.put("CE-08", "CE-08, low memory: the modpack was given less memory than it needs.");
         CODES.put("CE-09", "CE-09, repeat crash: the last launch crashed and nothing changed, so it will very likely "
                 + "crash the same way.");
-        CODES.put("CE-10", "CE-10, Misfire result: the search has finished.");
+        CODES.put("CE-10", "CE-10, search result: Find the Bad Mod has finished.");
+        CODES.put("CE-11", "CE-11, stopped while loading: the last launch stopped before the title screen and left no "
+                + "crash report. The game's log names the mod that failed to load.");
         CODES.put("CE-11", "CE-11, crash: the game crashed during the last launch.");
     }
 
@@ -149,7 +153,7 @@ public final class ScreenHelp {
         List<String> out = new ArrayList<>();
         String text = SCREENS.get(place + "/" + tab);
         if (text == null) text = SCREENS.get(place);
-        if (!misfireOn && "Misfire".equals(place)) text = MISFIRE_OFF;
+        if (!misfireOn && "Find the Bad Mod".equals(place)) text = MISFIRE_OFF;
         out.add(text != null ? text : "This is a Check Engine screen. It says what Check Engine found and what you can do "
                 + "about it.");
         String meaning = code == null ? null : CODES.get(code);

@@ -244,7 +244,7 @@ final class Popup {
         }
         sections.add(new Section(m.level() == Level.WILL_FAIL ? t("whats_wrong")
                 : LaunchIntercept.searchDone(m.level()) ? (!named ? t("what_it_found") : m.stripMineConfigs() ? t("the_bad_config") : t("the_bad_mod"))
-                : t("last_crash"), tone, LaunchIntercept.searchDone(m.level()) ? Icon.CHECK : Icon.ALERT, problem));
+                : m.level() == Level.STOPPED ? t("last_stop") : t("last_crash"), tone, LaunchIntercept.searchDone(m.level()) ? Icon.CHECK : Icon.ALERT, problem));
         if (!m.changed().isEmpty()) {
             sections.add(new Section(m.changedSince() == null ? t("changed") : t("changed_since", m.changedSince()), Tone.AMBER,
                     Icon.CHANGED, m.changed().stream().map(Line::text).toList()));
@@ -386,7 +386,7 @@ final class Popup {
             sections.add(new Section(t("find.unlock"), Tone.RED, Icon.ALERT, unlock));
         }
         sections.add(new Section(t("find.how"), Tone.AMBER, Icon.INFO, List.of(
-                Line.text(t("find.how.1")), Line.text(t("find.how.2")), Line.text(t("find.how.3")))));
+                Line.text(t("find.how.1")), Line.text(t(m.level() == Level.STOPPED ? "find.how.2.stop" : "find.how.2")), Line.text(t("find.how.3")))));
         sections.add(new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(
                 Line.text(t("find.safe.1")), Line.dim(t("find.safe.2")))));
         sections.add(new Section(t("now"), Tone.GREY, Icon.NEXT, List.of(m.stripMineMods() > 1
@@ -401,7 +401,7 @@ final class Popup {
                     frame.dialog().dispose();
                 }),
                 Action.closes(t("cancel"), back));
-        return new Page(Tone.AMBER, t("find_mod"), t("find.sub"), null, null, sections, actions, null,
+        return new Page(Tone.AMBER, t("find_mod"), t(m.level() == Level.STOPPED ? "find.sub.stop" : "find.sub"), null, null, sections, actions, null,
                 m.stripMineMods() > 1 ? t("note.mods", m.stripMineMods()) : null);
     }
 
@@ -476,6 +476,7 @@ final class Popup {
     /** The fault code of the first problem: "CE-01". What it means is on the "?" page. */
     static String faultCode(Message m) {
         if (m.level() == Level.MAY_FAIL) return "CE-09";
+        if (m.level() == Level.STOPPED) return "CE-11";
         if (LaunchIntercept.searchDone(m.level())) return "CE-10";
         String p = m.problems().get(0).toLowerCase(java.util.Locale.ROOT);
         if (p.contains("fabric version") || p.contains("wrong build")) return "CE-02";

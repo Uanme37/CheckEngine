@@ -14,12 +14,15 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.gui.ModMismatchDisconnectedScreen;
 
 @Mod.EventBusSubscriber(modid = CheckEngine.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ClientEvents {
     private static boolean checked;
+    /** True once the launcher's direct join got into a world before any title screen showed. */
+    private static boolean joinedDirectly;
     private static boolean crashSeen;
     private static boolean openReport;
     /** The kick screen already explained (each one only once). */
@@ -42,6 +45,28 @@ public final class ClientEvents {
         }
     }
 
+    /** The launcher joined a world or server directly and the player is in: that start worked (0.27). */
+    @SubscribeEvent
+    public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        try {
+            if (checked || joinedDirectly) return; // a normal start: the title screen already said so
+            joinedDirectly = true;
+            BootCheck.launchSucceededInWorld();
+            StartupTimer.finish(false, false);
+        } catch (Throwable t) {
+            CheckEngine.LOGGER.error("Check Engine: couldn't record the launch", t);
+        }
+    }
+
+    /**
+     * A screen that only shows while a world or server is being joined. Before any title screen, it means the
+     * launcher joined directly. Not "any screen": 26.1 opens a loading message before the title screen.
+     */
+    private static boolean joining(Screen screen) {
+        return screen instanceof net.minecraft.client.gui.screens.ConnectScreen
+                || screen instanceof net.minecraft.client.gui.screens.LevelLoadingScreen;
+    }
+
     private static void opening(ScreenEvent.Opening event) {
         // During a Misfire round, the loader's warnings screen only lists what the test switched off.
         if (StripMineScreens.skipWarnings(event.getNewScreen())) {
@@ -55,11 +80,16 @@ public final class ClientEvents {
             if (ours != null) event.setNewScreen(ours);
             return;
         }
+        // The launcher joined a server or world directly: no title screen ever opens, so the start clock stops at the
+        // first joining screen after every mod has loaded (0.27). A normal start stops it at the title screen just below.
+        if (joining(event.getNewScreen()) && StartupTimer.loaded()) {
+            StartupTimer.finish(false, false);
+        }
         if (!(event.getNewScreen() instanceof TitleScreen title)) return;
         boolean first = !checked;
         checked = true;
         if (first) {
-            BootCheck.launchSucceeded();
+            if (!joinedDirectly) BootCheck.launchSucceeded();
             StartupTimer.finish(false);
         }
         // Misfire: each round's result, or the answer, goes in front of everything else.
@@ -84,7 +114,7 @@ public final class ClientEvents {
             if (!findings.isEmpty() && BootCheck.on(checkengine.core.scan.Modules.Part.IGNITION)) next = new BootWarningScreen(title, findings);
         }
         // Mechanic first: if the last game crashed, that's what the player wants to know about.
-        LastCrash crash = BootCheck.crashToShow();
+        LastCrash crash = BootCheck.crashToOpen();
         // A world still uses a mod that's gone: say what it loses before it's opened.
         if (crash == null && report != null) {
             Screen worlds = BootCheck.on(checkengine.core.scan.Modules.Part.SCRAPYARD)
@@ -121,7 +151,7 @@ public final class ClientEvents {
         try {
             // Pit Stop button on the title screen (beside Accessibility / Language)
             TitleButtons.init(event.getScreen(), event.getListenersList(), event::addListener,
-                    BootCheck.crashToShow() != null && !crashSeen);
+                    BootCheck.crashToOpen() != null && !crashSeen);
             explainJoinKick(event);
             // Another mod (FancyMenu...) put the title screen over our backup screen before it was answered: back on top
             // (the one in front: the update screen, then the backup screen, then the worlds screen; each is null once answered)
@@ -139,11 +169,11 @@ public final class ClientEvents {
                 return;
             }
             if (!(event.getScreen() instanceof TitleScreen title) || !checked || crashSeen) return;
-            LastCrash crash = BootCheck.crashToShow();
+            LastCrash crash = BootCheck.crashToOpen();
             if (crash == null || StripMine.running(BootCheck.outputFolder()) != null) return;
             crashSeen = true;
             Report report = BootCheck.get();
-            CheckEngine.LOGGER.info("Check Engine: the title screen covered Mechanic, opening it again");
+            CheckEngine.LOGGER.info("Check Engine: the title screen covered Crash Help, opening it again");
             Minecraft.getInstance().execute(() -> Minecraft.getInstance().setScreen(
                     crashScreen(title, crash, report)));
         } catch (Throwable t) {
@@ -178,6 +208,12 @@ public final class ClientEvents {
      * since then gets a toast instead ("Looks fixed" / "Might be fixed"), and the game goes on to {@code next}.
      */
     private static Screen crashScreen(Screen next, LastCrash crash, Report report) {
+        // "X is missing" while X is installed now: the answer is out of date. One quiet line, no screen (0.27).
+        String installed = crash.missingModNowInstalled(report);
+        if (installed != null) {
+            crashSeen = true;
+            return afterCrash(next, report);
+        }
         if (crash.beforeInstall()) {
             String[] toast = crash.sinceToast(crash.since(report));
             if (toast != null) {

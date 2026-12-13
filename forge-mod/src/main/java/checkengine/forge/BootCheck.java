@@ -56,9 +56,42 @@ public final class BootCheck {
         return on(checkengine.core.scan.Modules.Part.MECHANIC) ? lastCrash : null;
     }
 
+    /**
+     * The crash that opens Crash Help by itself and lights the title button: not one from an earlier game (older
+     * than the launch before this one). That one is said once in the log and stays in the Last crash tab.
+     */
+    public static LastCrash crashToOpen() {
+        LastCrash crash = crashToShow();
+        return crash == null || crash.earlier() ? null : crash;
+    }
+
     /** Whether this part of Check Engine is on (the modpack maker's switches). */
     public static boolean on(checkengine.core.scan.Modules.Part part) {
         return checkengine.core.scan.Modules.load(FMLPaths.GAMEDIR.get()).on(part);
+    }
+
+    /**
+     * The log line for the crash found at startup. With the scan ({@code report}, or null when it isn't known), an
+     * answer that says a mod is missing while that mod is installed gets one quiet line instead of "Install X".
+     */
+    private static void logLastCrash(Report report) {
+        LastCrash crash = lastCrash;
+        if (crash == null) return;
+        try {
+            String installed = crash.missingModNowInstalled(report);
+            if (installed != null) {
+                CheckEngine.LOGGER.info("Check Engine: a game crashed ({}) because {} was missing. Fixed since: {} is installed",
+                        crash.when(), installed, installed);
+                return;
+            }
+            Finding f = crash.main();
+            // older than the launch before this one: said as what it is, and it never opens by itself
+            CheckEngine.LOGGER.warn("Check Engine: " + (crash.earlier() ? "an earlier game" : "the last game")
+                    + " crashed ({}): {} (how sure: {}). Fix: {}", crash.when(),
+                    f.title(), crash.confidence().word(), f.fix());
+        } catch (RuntimeException e) {
+            CheckEngine.LOGGER.warn("Check Engine: couldn't write the last crash to the log", e);
+        }
     }
 
     static void start() {
@@ -76,6 +109,9 @@ public final class BootCheck {
         // Dev runs have no early plugin: settle whether the last session worked here (a no-op when it already ran).
         // configs an in-game Go back left for this start (normally done earlier, by the early plugin)
         checkengine.core.strip.GoBack.applyPendingConfigs(FMLPaths.GAMEDIR.get(), outputFolder());
+        // Dev runs have no early plugin: this launch is written down here (changes nothing when it already was)
+        checkengine.core.scan.LaunchRecord.begin(outputFolder());
+        checkengine.core.scan.GoodLaunch.hookSessionEnd(outputFolder());
         checkengine.core.scan.GoodLaunch.settle(FMLPaths.GAMEDIR.get(), outputFolder());
         // Go back's plan reads every jar: worked out now, in the background, so screens never wait for it
         checkengine.core.strip.GoBackPlans.refresh(FMLPaths.GAMEDIR.get(), outputFolder());
@@ -83,14 +119,18 @@ public final class BootCheck {
         String rescued = checkengine.core.crash.WorldRescue.finish(outputFolder());
         if (rescued != null) CheckEngine.LOGGER.info("Check Engine: {}", rescued);
         lastCrash = CrashDoctor.checkAndStartSession(FMLPaths.GAMEDIR.get(), outputFolder());
-        if (lastCrash != null) {
-            Finding f = lastCrash.main();
-            CheckEngine.LOGGER.warn("Check Engine: the last game crashed ({}): {} (how sure: {}). Fix: {}", lastCrash.when(),
-                    f.title(), lastCrash.confidence().word(), f.fix());
-        }
+        // A "Missing mod: X" answer waits for the scan below: X may be installed by now (0.27)
+        boolean missingAnswer = lastCrash != null && Finding.MISSING_DEPENDENCY.equals(lastCrash.main().code());
+        if (lastCrash != null && !missingAnswer) logLastCrash(null);
         // The early plugin already started the scan before mods loaded; dev runs don't have it, so scan here.
         CompletableFuture<Report> early = EarlyHandoff.scan();
         result = early != null ? early.thenApply(BootCheck::save) : CompletableFuture.supplyAsync(BootCheck::run);
+        if (missingAnswer) {
+            result.handle((r, e) -> {
+                logLastCrash(r);
+                return null;
+            });
+        }
         // A mod removed since the pack last worked: count what of it the worlds still have, while the game loads.
         // Not during Misfire: mods are switched off on purpose then.
         if (!on(checkengine.core.scan.Modules.Part.SCRAPYARD)) return; // no warning coming: don't read the worlds
@@ -168,6 +208,18 @@ public final class BootCheck {
         }
     }
 
+    /** True when this launch got into a world without the title screen ever showing. */
+    private static volatile boolean titleSkipped;
+
+    /**
+     * The launcher joined a world or server directly and the player is in: counts like the title screen (0.27).
+     * Only becomes the last start that worked if the game then closes normally with no crash (settled next start).
+     */
+    public static void launchSucceededInWorld() {
+        titleSkipped = true;
+        launchSucceeded();
+    }
+
     private static void recordGoodLaunch() {
         recordMemory();
         // The scan is usually done long before the title screen; if not, the rest waits for it off the game's thread
@@ -179,7 +231,8 @@ public final class BootCheck {
         if (checkengine.core.strip.StripMine.running(outputFolder()) != null) return;
         try {
             // Startup worked, whatever happens later (the pre-launch check reads this)
-            checkengine.core.scan.GoodLaunch.reachedTitle(outputFolder());
+            if (titleSkipped) checkengine.core.scan.GoodLaunch.reachedWorld(outputFolder());
+            else checkengine.core.scan.GoodLaunch.reachedTitle(outputFolder());
             // What changed since the last launch that worked goes in the pack journal first.
             checkengine.core.scan.PackJournal.record(outputFolder(), report.changes(),
                     lastCrash() == null);
@@ -204,9 +257,6 @@ public final class BootCheck {
             }, "Check Engine good launch");
             save.setDaemon(true);
             save.start();
-            // When the game closes: configs changed in game until then belong to the working pack
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> checkengine.core.scan.GoodLaunch
-                    .sessionEnded(outputFolder()), "Check Engine session end"));
         }
         // The log noise of a launch that worked is normal for this pack: the log checks only name what's new.
         // Reading the log takes a moment in big packs, so not on the game's thread.

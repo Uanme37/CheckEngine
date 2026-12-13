@@ -203,7 +203,7 @@ public final class StripMine {
     /** checkengine/switch-off-pending.txt: jars to switch off as soon as they aren't locked. */
     static final String PENDING_FILE = "switch-off-pending.txt";
 
-    private static synchronized void addPending(Path modsFolder, List<String> jars) {
+    static synchronized void addPending(Path modsFolder, List<String> jars) {
         Path file = modsFolder.getParent().resolve("checkengine").resolve(PENDING_FILE);
         try {
             Set<String> all = new LinkedHashSet<>(Files.isRegularFile(file)
@@ -271,6 +271,7 @@ public final class StripMine {
     public static void clear(Path checkEngineFolder) throws IOException {
         Files.deleteIfExists(checkEngineFolder.resolve(STATE_FILE));
         Files.deleteIfExists(checkEngineFolder.resolve(WORKED_MARKER));
+        Files.deleteIfExists(checkEngineFolder.resolve(AFTER_STOP));
     }
 
     /** Whether a crash report's "Description:" means it crashed while loading (so reaching the title screen = fine). */
@@ -512,7 +513,9 @@ public final class StripMine {
 
     /** Lines the loaders write when loading fails, even when they show their error screen instead of a crash report. */
     private static final List<String> LOADING_FAILED = List.of("Loading errors encountered", "Mod loading has failed",
-            "ModLoadingException", "---- Minecraft Crash Report ----", "Error loading mods", "LoadingFailedException");
+            "ModLoadingException", "---- Minecraft Crash Report ----", "Error loading mods", "LoadingFailedException",
+            // a code patch that could not be applied ends the game with no crash report and no error screen (0.27)
+            "Critical injection failure", "MixinTransformerError");
 
     /** Whether this round's latest.log says loading failed. */
     static boolean logShowsLoadingFailed(Path gameDir, long roundStart) {
@@ -778,18 +781,76 @@ public final class StripMine {
     /** The jars in the mods folder, plus the ones Misfire switched off (never the player's own .disabled files). */
     static Map<String, ModJar> readJars(Path modsFolder, List<String> ours) throws IOException {
         Map<String, ModJar> out = new HashMap<>();
+        // Read the way a Forge 1.20.1 modpack's loader does first (META-INF/mods.toml wins). A jar may carry
+        // neoforge.mods.toml too, with another version in it: read the wrong one and the mod looks changed.
         try (Stream<Path> files = Files.list(modsFolder)) {
             for (Path p : files.filter(f -> f.getFileName().toString().toLowerCase().endsWith(".jar")).toList()) {
-                out.put(p.getFileName().toString(), JarReader.read(p));
+                out.put(p.getFileName().toString(), JarReader.read(p, true));
+            }
+        }
+        boolean legacy = legacyPack(out.values());
+        if (!legacy) {
+            // a NeoForge modpack: its loader reads neoforge.mods.toml when a jar has both
+            for (Map.Entry<String, ModJar> e : out.entrySet()) {
+                if (e.getValue().kind() == ModJar.Kind.FORGE) e.setValue(JarReader.read(e.getValue().file(), false));
             }
         }
         for (String jarName : ours) {
             Path p = modsFolder.resolve(jarName + DISABLED);
             if (!Files.isRegularFile(p) || out.containsKey(jarName)) continue;
-            ModJar j = JarReader.read(p);
+            ModJar j = JarReader.read(p, legacy);
             out.put(jarName, new ModJar(modsFolder.resolve(jarName), j.kind(), j.mods(), j.nestedMods(), j.error()));
         }
         return out;
+    }
+
+    /**
+     * Whether these jars (each read with mods.toml first) are a modpack whose loader reads META-INF/mods.toml:
+     * more of them have mods.toml than have only neoforge.mods.toml.
+     */
+    static boolean legacyPack(java.util.Collection<ModJar> readLegacyFirst) {
+        long forge = readLegacyFirst.stream().filter(j -> j.kind() == ModJar.Kind.FORGE).count();
+        long neo = readLegacyFirst.stream().filter(j -> j.kind() == ModJar.Kind.NEOFORGE).count();
+        return forge > neo;
+    }
+
+    /** The mods in the folder as Check Engine's scan reads them: the same reading a saved "last worked" list has. */
+    public static PackSnapshot scanNow(Path modsFolder, PackSnapshot like) throws IOException {
+        return PackSnapshot.of(new ArrayList<>(readJars(modsFolder, List.of()).values()),
+                new checkengine.core.scan.ScanOptions(checkengine.core.model.Side.CLIENT, like == null ? null : like.minecraft(),
+                        like == null ? null : like.loader(), Set.of()));
+    }
+
+    /** The name of the mod in this jar ("Demo Machines"), for a line a player reads; the file name when it has none. */
+    public static String modName(Path modsFolder, String jarFile) {
+        if (modsFolder == null || jarFile == null) return jarFile;
+        try {
+            ModJar j = readJars(modsFolder, List.of(jarFile)).get(jarFile);
+            if (j != null) {
+                for (checkengine.core.model.ModInfo m : j.mods()) {
+                    String n = m.displayName();
+                    if (n != null && !n.isBlank() && !n.contains("$")) return n.strip();
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // the file name it is
+        }
+        return jarFile;
+    }
+
+    /** Set when the search began after a launch that stopped with no crash report: its result never says "the crash". */
+    static final String AFTER_STOP = "strip-mine-after-stop.txt";
+
+    public static void markAfterStop(Path checkEngineFolder) {
+        try {
+            Files.writeString(checkEngineFolder.resolve(AFTER_STOP), "The search began after a launch that stopped with no crash report.\n");
+        } catch (IOException | RuntimeException e) {
+            // the result then words it as a crash
+        }
+    }
+
+    public static boolean afterStop(Path checkEngineFolder) {
+        return checkEngineFolder != null && Files.isRegularFile(checkEngineFolder.resolve(AFTER_STOP));
     }
 
     private static Set<String> ids(ModJar j) {

@@ -32,6 +32,8 @@ public final class LaunchIntercept {
         WILL_FAIL,
         /** The last launch crashed and no mods changed since: it will very likely crash the same way. */
         MAY_FAIL,
+        /** The last launch stopped while loading and left no crash report; its log names the mod that failed to load. */
+        STOPPED,
         /** Find the Bad Mod (or Config) finished: here's the one behind the crash. */
         FOUND,
         /** The search finished with a few that need each other, or a list to try. */
@@ -132,6 +134,7 @@ public final class LaunchIntercept {
             if (level == Level.GAVE_UP) return t("result.gaveup.title");
             if (level == Level.NARROWED) return t("result.stuck.title");
             if (level == Level.FOUND) return stripMineConfigs ? t("result.config.title") : t("result.mod.title");
+            if (level == Level.STOPPED) return t("headline.stopped_loading");
             return level == Level.WILL_FAIL ? t("headline.will_fail") : t("headline.likely_fail_again");
         }
 
@@ -187,6 +190,109 @@ public final class LaunchIntercept {
                 main.fix() == null ? List.of() : List.of(main.fix()), report).withAnswer(answer);
     }
 
+    /**
+     * The last launch stopped while loading and left no crash report (0.27). {@code mod} is the one that failed to
+     * load: the one that broke, not the cause, so it is never blamed and never "remove it". {@code other} only when
+     * the log itself names both. What changed since the last start that worked is listed as a fact; when nothing
+     * changed, the next step is the search. The label sits on the claim: that the mod failed to load is
+     * Sure, the log says it; the cause is not known and the text says so.
+     */
+    static Message stoppedLoading(String mod, String other, long when, Changes changes, Path report, boolean search) {
+        String date = checkengine.core.ui.UiText.date(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(when),
+                java.time.ZoneId.systemDefault()).withSecond(0).withNano(0).toString());
+        List<String> changed = changedLines(changes);
+        List<String> fixes = !changed.isEmpty() ? List.of()
+                : List.of(t(search ? "stop.nothing_changed" : "stop.nothing_changed_no_search"));
+        Message m = new Message(Level.STOPPED,
+                List.of(stopText(mod, other)),
+                List.of(t("stop.when", date)), changed, fixes, report)
+                .withAnswer(stopAnswer(mod));
+        return changes == null || changed.isEmpty() ? m : m.withChangedSince(checkengine.core.ui.UiText.date(changes.since()));
+    }
+
+    /** "Sure: Demo Lib failed to load": the label is on what the log says, not on a cause. */
+    public static CrashAnswer stopAnswer(String mod) {
+        return new CrashAnswer(checkengine.core.crash.CrashTranslator.Confidence.SURE, t("stop.label", mod));
+    }
+
+    /** The sentence under it: the cause is not known; both mods only when the log names both. */
+    public static String stopText(String mod, String other) {
+        return other == null ? t("stop.one", mod) : t("stop.both", mod, other);
+    }
+
+    /** Mods the loader always lists that are never jars in the mods folder. */
+    private static final java.util.Set<String> LOADER_OWN = java.util.Set.of("minecraft", "forge", "neoforge");
+
+    /**
+     * What changed since the modpack last worked. {@code lastGood} was written in game from Check Engine's own read of
+     * the jars; {@code now} is the loader's list. The two read a mod differently (the loader lists Minecraft and
+     * itself, skips a Fabric jar, and gives "0.0NONE" where a jar's version is filled in from its manifest), so
+     * comparing them shows changes that never happened. So the jars are read again the same way as then, and the
+     * loader's list only adds what it has from outside the mods folder. Null when there is nothing to compare with.
+     */
+    static Changes changedSince(PackSnapshot lastGood, PackSnapshot now, Path modsFolder) {
+        if (lastGood == null) return null;
+        PackSnapshot scan;
+        try {
+            scan = Files.isDirectory(modsFolder) ? StripMine.scanNow(modsFolder, lastGood) : null;
+        } catch (IOException | RuntimeException e) {
+            scan = null;
+        }
+        if (scan == null) return lastGood.changesTo(now);
+        java.util.Map<String, PackSnapshot.Entry> mods = new java.util.TreeMap<>(scan.mods());
+        now.mods().forEach((id, e) -> {
+            if (mods.containsKey(id) || LOADER_OWN.contains(id)) return;
+            // a jar in the mods folder that the scan read under another name is already counted
+            if (e.file() != null && Files.exists(modsFolder.resolve(e.file()))) return;
+            mods.put(id, e);
+        });
+        return lastGood.changesTo(new PackSnapshot(scan.time(), scan.minecraft(), scan.loader(), mods));
+    }
+
+    /** Where the answer for a stop with no crash report is kept, for "Show full error". */
+    static final String STOP_FILE = "no-report-stop.txt";
+
+    /** The launch before this one stopped while loading with no crash report, and its log says which mod broke. */
+    private static Message stoppedWithNoReport(Path gameDir, Path checkEngineFolder, PackSnapshot now) {
+        checkengine.core.crash.NoReportStop.Answer stop = checkengine.core.crash.NoReportStop.lastLaunch(gameDir, checkEngineFolder);
+        checkengine.core.scan.LaunchRecord.Launch launch = checkengine.core.scan.LaunchRecord.previous(checkEngineFolder);
+        if (stop == null || launch == null) return null;
+        Path mods = gameDir.resolve("mods");
+        String mod = checkengine.core.crash.NoReportStop.modName(mods, now, stop.patchFile(), stop.modId());
+        String other = stop.namesBoth()
+                ? checkengine.core.crash.NoReportStop.modName(mods, now, stop.otherPatch(), stop.otherId()) : null;
+        PackSnapshot lastGood = PackSnapshot.load(checkEngineFolder);
+        boolean search = checkengine.core.scan.Modules.load(gameDir).on(checkengine.core.scan.Modules.Part.MISFIRE);
+        Path report = checkEngineFolder.resolve(STOP_FILE);
+        Message m = stoppedLoading(mod, other, launch.started(), changedSince(lastGood, now, mods), report, search);
+        try {
+            Files.writeString(report, m.toText() + "\n\nFrom the log of that launch (" + stop.log().getFileName() + "):\n"
+                    + stop.line() + "\n", StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            m = new Message(m.level(), m.problems(), m.details(), m.changed(), m.fixes(), null).withAnswer(m.answer())
+                    .withChangedSince(m.changedSince());
+        }
+        if (!search) return m;
+        int modCount = 0;
+        try (java.util.stream.Stream<Path> jars = Files.list(mods)) {
+            modCount = (int) jars.map(p -> p.getFileName().toString().toLowerCase())
+                    .filter(n -> n.endsWith(".jar") && !n.startsWith("checkengine")).count();
+        } catch (IOException ignored) {
+            // the explanation just leaves the numbers out
+        }
+        // what the search is looking for, in its own words: what the log said, not the sentence about the cause
+        String title = t("stop.label", mod);
+        return m.withStripMine(() -> {
+            try {
+                StripMine.start(mods, checkEngineFolder, title, true, false);
+                StripMine.markAfterStop(checkEngineFolder);
+                StripMineHelper.launch(gameDir, mods, checkEngineFolder);
+            } catch (IOException ignored) {
+                // fewer than 2 mods, or the folder can't be written: nothing to search
+            }
+        }, modCount, () -> StripMine.lockedByCurseForge(gameDir));
+    }
+
     /** A crash answer's first line: how sure, and the mod it points at (null when it names none). */
     public record CrashAnswer(checkengine.core.crash.CrashTranslator.Confidence confidence, String name) {
         /** How sure, in the window's language. */
@@ -224,6 +330,11 @@ public final class LaunchIntercept {
 
     /** As above; with the mods folder, "Quit and fix it" switches the bad mod off (and what can't run without it). */
     static Message stripMineResult(StripMine.State done, Path report, Path modsFolder) {
+        return stripMineResult(done, report, modsFolder, false);
+    }
+
+    /** {@code afterStop}: the search began after a stop with no crash report, so nothing here says "the crash". */
+    static Message stripMineResult(StripMine.State done, Path report, Path modsFolder, boolean afterStop) {
         if (done.gaveUp()) {
             List<String> notes = done.notes();
             List<String> details = new ArrayList<>();
@@ -232,10 +343,14 @@ public final class LaunchIntercept {
         }
         if (done.configs()) return configResult(done, report, modsFolder);
         String found = done.found();
-        List<String> problems = found != null ? List.of(t("result.causes", found))
+        // the mod's name, not its file's (the file is named where it is switched off)
+        String foundName = found == null ? null : StripMine.modName(modsFolder, found);
+        List<String> problems = found != null ? List.of(t(afterStop ? "result.stops" : "result.causes", foundName))
                 : done.suspects().stream().limit(10).map(f -> t("result.one_of", f)).toList();
         List<String> details = new ArrayList<>();
-        if (!done.crash().isEmpty()) details.add(t("result.crash", StripMine.crashWithNames(done.crash(), modsFolder)));
+        if (!done.crash().isEmpty()) {
+            details.add(t(afterStop ? "result.stop" : "result.crash", StripMine.crashWithNames(done.crash(), modsFolder)));
+        }
         details.add((done.round() == 1 ? t("result.rounds.one") : t("result.rounds.many", done.round())) + " " + t("result.mods_back"));
         if (found == null) {
             return new Message(Level.NARROWED, problems, details, List.of(), List.of(t("result.stuck.fix")), report);
@@ -250,9 +365,9 @@ public final class LaunchIntercept {
         }
         List<String> others = off.subList(1, off.size());
         String list = String.join(", ", others.stream().limit(4).toList()) + (others.size() > 4 ? ", ..." : "");
-        String what = others.isEmpty() ? found : others.size() == 1 ? t("result.and_one", found, list)
-                : t("result.and_many", found, others.size(), list);
-        List<String> fixes = List.of(t("result.mod.fix", what), t("result.mod.fix.or"));
+        String what = others.isEmpty() ? foundName : others.size() == 1 ? t("result.and_one", foundName, list)
+                : t("result.and_many", foundName, others.size(), list);
+        List<String> fixes = List.of(t("result.mod.fix", what), t(afterStop ? "result.mod.fix.or.stop" : "result.mod.fix.or"));
         Message m = new Message(Level.FOUND, problems, details, List.of(), fixes, report);
         if (modsFolder == null) return m;
         List<String> toSwitch = off;
@@ -316,7 +431,7 @@ public final class LaunchIntercept {
         if (done != null && enabled(checkEngineFolder)) {
             try {
                 Path report = checkEngineFolder.resolve("strip-mine-result.txt");
-                Message m = stripMineResult(done, report, gameDir.resolve("mods"));
+                Message m = stripMineResult(done, report, gameDir.resolve("mods"), StripMine.afterStop(checkEngineFolder));
                 Files.writeString(report, m.toText() + "\n\n" + String.join("\n", done.notes()) + "\n",
                         StandardCharsets.UTF_8);
                 StripMine.clear(checkEngineFolder);
@@ -329,7 +444,8 @@ public final class LaunchIntercept {
         boolean previousStarted = reachedTitleScreen(checkEngineFolder);
         long previousLaunch = startedAt(checkEngineFolder);
         try {
-            now.save(checkEngineFolder, LAST_LAUNCH_FILE);
+            // the start time goes inside the file: one clock for every launch (0.27)
+            now.save(checkEngineFolder, LAST_LAUNCH_FILE, checkengine.core.scan.LaunchRecord.begin(checkEngineFolder));
         } catch (IOException ignored) {
             // next launch just can't compare
         }
@@ -338,11 +454,14 @@ public final class LaunchIntercept {
         // "startup will fail again" would be a false alarm. Mechanic still explains that crash after loading.
         if (previousStarted) return null;
         LastCrash crash = CrashDoctor.peek(gameDir, checkEngineFolder);
-        if (crash == null) return null;
         // The crash is from before the last launch: the player changed the mods after it, started the game and closed
         // it again without a crash (Quit in this window, or the launcher closed). That launch did not crash, so
         // "the last launch crashed and no mods changed since" would be wrong on both counts.
-        if (!crashedInTheLastLaunch(crash.file(), previousLaunch)) return null;
+        // No crash report from the last launch: it may have stopped while loading with only its log to say why
+        // (0.27). That log is read; when it has no fatal patch line, nothing is said.
+        if (crash == null || !crashedInTheLastLaunch(crash.file(), previousLaunch)) {
+            return stoppedWithNoReport(gameDir, checkEngineFolder, now);
+        }
         // A random timing crash usually doesn't happen twice: launching again is the fix, so don't warn against it.
         if (Finding.TIMING_CRASH.equals(crash.main().code())) return null;
         Path details;
@@ -370,7 +489,7 @@ public final class LaunchIntercept {
         // No mod changed since the pack last worked, but several configs did: search those instead.
         PackSnapshot lastGood = PackSnapshot.load(checkEngineFolder);
         List<String> configs = checkengine.core.strip.ConfigStrip.suspects(gameDir, checkEngineFolder,
-                lastGood == null ? null : lastGood.changesTo(now));
+                changedSince(lastGood, now, mods));
         if (lastGood != null && !configs.isEmpty()) {
             return mayFail(crash, details, names(now)).withStripMine(() -> {
                 try {
@@ -401,14 +520,12 @@ public final class LaunchIntercept {
         return reachedTitle(checkEngineFolder);
     }
 
-    /** When the last launch started: the time its mods were written down (0 when there is no record). */
+    /**
+     * When the last launch started: the time stored in its record; for records from before 0.27, the file's date
+     * (0 when there is no record).
+     */
     static long startedAt(Path checkEngineFolder) {
-        try {
-            Path started = checkEngineFolder.resolve(LAST_LAUNCH_FILE);
-            return Files.isRegularFile(started) ? Files.getLastModifiedTime(started).toMillis() : 0;
-        } catch (IOException e) {
-            return 0;
-        }
+        return Math.max(0, PackSnapshot.startedAt(checkEngineFolder.resolve(LAST_LAUNCH_FILE)));
     }
 
     /** Whether this crash report was written by the last launch, not by one before it. Unknown counts as yes. */
@@ -425,19 +542,18 @@ public final class LaunchIntercept {
         try {
             Path started = checkEngineFolder.resolve(LAST_LAUNCH_FILE);
             if (!Files.isRegularFile(started)) return false;
-            for (Path saved : List.of(checkEngineFolder.resolve(checkengine.core.scan.GoodLaunch.TITLE),
-                    checkEngineFolder.resolve(PackSnapshot.FILE),
+            // the times stored inside the files; the file dates only for files from before 0.27
+            long launch = PackSnapshot.startedAt(started);
+            if (checkengine.core.scan.GoodLaunch.titleAt(checkEngineFolder) >= launch) return true;
+            for (Path saved : List.of(checkEngineFolder.resolve(PackSnapshot.FILE),
                     checkEngineFolder.resolve(checkengine.core.scan.GoodLaunch.CRASHED),
                     checkEngineFolder.resolve(checkengine.core.scan.GoodLaunch.UNFINISHED),
                     checkengine.core.scan.GoodLaunch.pending(checkEngineFolder)
                             .resolve(PackSnapshot.FILE))) {
-                if (Files.isRegularFile(saved)
-                        && Files.getLastModifiedTime(saved).compareTo(Files.getLastModifiedTime(started)) >= 0) {
-                    return true;
-                }
+                if (Files.isRegularFile(saved) && PackSnapshot.startedAt(saved) >= launch) return true;
             }
             return false;
-        } catch (IOException e) {
+        } catch (RuntimeException e) {
             return false;
         }
     }
@@ -590,8 +706,28 @@ public final class LaunchIntercept {
         try {
             return window.call();
         } finally {
-            checkengine.core.scan.StartupTimes.windowWasOpen((System.nanoTime() - opened) / 1_000_000);
+            long open = (System.nanoTime() - opened) / 1_000_000;
+            noteWindow(open);
+            checkengine.core.scan.StartupTimes.windowWasOpen(open);
         }
+    }
+
+    private static long windowOpenMillis = -1;
+
+    /** A window stood open this long (added up until {@link #windowLine()} says it). */
+    static synchronized void noteWindow(long millis) {
+        windowOpenMillis = Math.max(0, windowOpenMillis) + Math.max(0, millis);
+    }
+
+    /**
+     * For the log, once: how long the window before loading stood open, e.g. "the window before loading stood open
+     * for 14 s". Null when no window was shown since the last call.
+     */
+    public static synchronized String windowLine() {
+        if (windowOpenMillis < 0) return null;
+        long seconds = Math.round(windowOpenMillis / 1000.0);
+        windowOpenMillis = -1;
+        return "the window before loading stood open for " + seconds + " s";
     }
 
     private static byte[] logo() {

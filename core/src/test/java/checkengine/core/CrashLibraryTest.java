@@ -16,17 +16,21 @@ import org.junit.jupiter.api.Test;
 /**
  * The crash library: hundreds of real crash reports (public GitHub issues and our own test packs) in
  * CheckEngine/crash-library/, kept on the dev PC only (other people's logs, so never committed). Every build checks
- * that Mechanic still reads all of them and doesn't get worse at naming the mod. Skipped where the folder is
- * missing (CI).
+ * that Crash Help still reads all of them and doesn't get worse at naming the mod. The folder is the one the
+ * CHECKENGINE_CRASH_LIBRARY environment variable names, or else crash-library/ beside the repo. Skipped, never
+ * passed, where that folder is missing (CI).
  */
 class CrashLibraryTest {
     /** How many reports may end in "couldn't tell which mod" (2026-10-14: 132 of 400). Lower it as rules improve. */
     private static final double MAX_UNCLEAR_SHARE = 0.34;
+    /** Where the library is on this machine; set outside the repo, so no folder path is ever committed. */
+    private static final String LIBRARY_ENV = "CHECKENGINE_CRASH_LIBRARY";
 
     @Test
     void crashDoctorReadsTheWholeLibrary() throws Exception {
-        Path library = Path.of("..", "crash-library");
-        Assumptions.assumeTrue(Files.isDirectory(library), "no crash library on this machine");
+        String set = System.getenv(LIBRARY_ENV);
+        Path library = set != null && !set.isBlank() ? Path.of(set.strip()) : Path.of("..", "crash-library");
+        Assumptions.assumeTrue(Files.isDirectory(library), "no crash library on this machine (" + LIBRARY_ENV + ")");
         List<Path> reports;
         try (Stream<Path> files = Files.walk(library)) {
             reports = files.filter(p -> p.toString().endsWith(".txt")).toList();
@@ -46,7 +50,7 @@ class CrashLibraryTest {
         double share = (double) unclear / reports.size();
         System.out.printf("Crash library: %d reports, %d unclear (%.0f%%), %d unreadable%n", reports.size(), unclear,
                 share * 100, unreadable.size());
-        assertTrue(share <= MAX_UNCLEAR_SHARE, "Mechanic got worse: " + unclear + " of " + reports.size()
+        assertTrue(share <= MAX_UNCLEAR_SHARE, "Crash Help got worse: " + unclear + " of " + reports.size()
                 + " reports name no mod");
     }
 }

@@ -17,8 +17,8 @@ public final class Wording {
 
     public static String now(String old) {
         if (old == null) return null;
-        String t = old.replace("Crash Doctor", "Mechanic").replace("CRASH DOCTOR", "MECHANIC")
-                .replace("Strip Mine", "Misfire").replace("STRIP MINE", "MISFIRE");
+        String t = old.replace("Crash Doctor", "Crash Help").replace("CRASH DOCTOR", "CRASH HELP")
+                .replace("Strip Mine", "Find the Bad Mod").replace("STRIP MINE", "FIND THE BAD MOD");
         Matcher m = PACK.matcher(t);
         StringBuilder out = new StringBuilder();
         while (m.find()) {
