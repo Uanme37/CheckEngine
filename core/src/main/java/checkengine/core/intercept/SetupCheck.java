@@ -43,6 +43,70 @@ public final class SetupCheck {
         if (w != null && !ignored(checkEngineFolder, w.key())) return w;
         w = java(Runtime.version().feature(), expectedJava, gameDir);
         if (w != null && !ignored(checkEngineFolder, w.key())) return w;
+        w = disk(freeMb(gameDir));
+        if (w != null && !ignored(checkEngineFolder, w.key())) return w;
+        w = folder(gameDir, System.getenv());
+        if (w != null && !ignored(checkEngineFolder, w.key())) return w;
+        return null;
+    }
+
+    /** Under this much free space on the modpack's disk the window shows (0.30). */
+    static final long LOW_DISK_MB = 2048;
+
+    /** Free space on the disk the modpack is on, in MB; -1 when it can't be read. */
+    static long freeMb(Path gameDir) {
+        try {
+            return Files.getFileStore(gameDir.toAbsolutePath()).getUsableSpace() / (1024 * 1024);
+        } catch (IOException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** The disk is almost full: a save that stops halfway is how worlds and settings files break. */
+    static Warning disk(long freeMb) {
+        if (freeMb < 0 || freeMb >= LOW_DISK_MB) return null;
+        String free = freeMb < 1024 ? freeMb + " MB" : gb(freeMb);
+        return new Warning("ignore_disk", "CE-14", t("disk.sub", free), t("disk.title"), t("disk.panel"),
+                t("disk.problem", free), t("disk.detail"), t("disk.fix"), null, false);
+    }
+
+    /**
+     * The modpack sits in a folder that gets in the game's way (0.30): inside OneDrive (it copies files while the
+     * game writes them) or inside Program Files (Windows protects it). No path is shown or saved, only which of the
+     * two it is: a path holds the player's user name.
+     *
+     * @param env the environment variables (OneDrive, ProgramFiles...), for folders that were renamed or moved
+     */
+    static Warning folder(Path gameDir, Map<String, String> env) {
+        Path game = gameDir.toAbsolutePath().normalize();
+        boolean oneDrive = false, programFiles = false;
+        for (Path part : game) {
+            String n = part.toString().toLowerCase(Locale.ROOT);
+            if (n.equals("onedrive") || n.startsWith("onedrive - ")) oneDrive = true;
+            if (n.equals("program files") || n.equals("program files (x86)")) programFiles = true;
+        }
+        for (Map.Entry<String, String> e : env.entrySet()) {
+            String k = e.getKey().toLowerCase(Locale.ROOT), v = e.getValue();
+            if (v == null || v.isBlank()) continue;
+            boolean inside;
+            try {
+                inside = game.startsWith(Path.of(v).toAbsolutePath().normalize());
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (inside && k.startsWith("onedrive")) oneDrive = true;
+            if (inside && (k.equals("programfiles") || k.equals("programfiles(x86)") || k.equals("programw6432"))) programFiles = true;
+        }
+        if (programFiles) {
+            return new Warning("ignore_folder_program_files", "CE-13", t("label.CE-13"), t("folder.program_files.title"),
+                    t("folder.panel"), t("folder.program_files.problem"), t("folder.program_files.detail"),
+                    t("folder.program_files.fix"), null, false);
+        }
+        if (oneDrive) {
+            return new Warning("ignore_folder_onedrive", "CE-13", t("label.CE-13"), t("folder.onedrive.title"),
+                    t("folder.panel"), t("folder.onedrive.problem"), t("folder.onedrive.detail"), t("folder.onedrive.fix"),
+                    null, false);
+        }
         return null;
     }
 

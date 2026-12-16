@@ -28,6 +28,9 @@ public final class ClientEvents {
     /** The kick screen already explained (each one only once). */
     private static Screen joinExplained;
 
+    /** True while the player goes from our page about the datapack errors to the game's own. */
+    private static boolean datapackExplained;
+
     private ClientEvents() {}
 
     static {
@@ -130,6 +133,18 @@ public final class ClientEvents {
             if (ours != null) event.setNewScreen(ours);
             return;
         }
+        // "Errors in currently selected datapacks": the log names what the game's own screen doesn't (0.30)
+        if (event.getNewScreen() instanceof net.minecraft.client.gui.screens.DatapackLoadFailureScreen games
+                && !datapackExplained && BootCheck.on(checkengine.core.scan.Modules.Part.MECHANIC)) {
+            Screen ours = DatapackFailScreen.before(games);
+            if (ours != null) {
+                datapackExplained = true; // Continue opens the game's own screen: not ours again
+                event.setNewScreen(ours);
+            }
+            return;
+        }
+        if (event.getNewScreen() instanceof TitleScreen
+                || event.getNewScreen() instanceof net.minecraft.client.gui.screens.worldselection.SelectWorldScreen) datapackExplained = false;
         // The launcher joined a server or world directly: no title screen ever opens, so the start clock stops at the
         // first joining screen after every mod has loaded (0.27). A normal start stops it at the title screen just below.
         if (joining(event.getNewScreen())) {
@@ -240,14 +255,20 @@ public final class ClientEvents {
         if (!(s instanceof net.minecraft.client.gui.screens.DisconnectedScreen) || s == joinExplained) return;
         if (!BootCheck.on(checkengine.core.scan.Modules.Part.PIT_PASS)) return;
         String reason = net.minecraft.client.resources.language.I18n.get("multiplayer.disconnect.invalid_player_data");
-        boolean found = false;
+        // everything written on the kick screen: the reason is one of its text widgets
+        StringBuilder said = new StringBuilder();
         for (var l : event.getListenersList()) {
-            if (l instanceof net.minecraft.client.gui.components.AbstractWidget w && w.getMessage().getString().contains(reason)) {
-                found = true;
-                break;
-            }
+            if (l instanceof net.minecraft.client.gui.components.AbstractWidget w) said.append(w.getMessage().getString()).append('\n');
         }
-        if (!found) return;
+        if (said.indexOf(reason) < 0) {
+            // not "Invalid player data": one of the two kick reasons mods cause (0.30), or nothing of ours
+            Screen kick = JoinFailScreen.kick(s, said.toString());
+            if (kick == null) return;
+            joinExplained = s;
+            CheckEngine.LOGGER.info("Check Engine: kicked for a reason mods cause, explaining it");
+            Minecraft.getInstance().execute(() -> Minecraft.getInstance().setScreen(kick));
+            return;
+        }
         joinExplained = s;
         CheckEngine.LOGGER.info("Check Engine: kicked with Invalid player data, explaining it");
         Minecraft.getInstance().execute(() -> Minecraft.getInstance().setScreen(JoinFailScreen.of(s, true)));
@@ -268,7 +289,7 @@ public final class ClientEvents {
             return afterCrash(next, report);
         }
         if (crash.beforeInstall()) {
-            String[] toast = crash.sinceToast(crash.since(report));
+            String[] toast = crash.sinceToast(crash.since(report), checkengine.core.scan.ModNames.of(report));
             if (toast != null) {
                 crashSeen = true; // the backup check on the title screen mustn't show it again
                 CheckEngine.LOGGER.info("{}: {}", toast[0], toast[1]);
@@ -323,6 +344,8 @@ public final class ClientEvents {
         if (!fixed.isEmpty()) CheckEngine.LOGGER.info("Check Engine: fixed since last launch: {}", fixed);
         if (checkengine.core.scan.Quiet.onlyWhenItBreaks(BootCheck.outputFolder())) fixed = java.util.List.of();
         // One toast for both, wrapping long text, so nothing is cut off and two toasts don't stack over the logo
+        // names for reading only: what is saved keeps the IDs
+        fixed = fixed.stream().map(checkengine.core.scan.ModNames.of(report)::title).toList();
         java.util.List<checkengine.core.scan.StartNotice.Line> toast = checkengine.core.scan.StartNotice.lines(fixed, slower);
         if (toast.isEmpty()) return;
         Minecraft.getInstance().execute(() -> Minecraft.getInstance().getToasts().addToast(

@@ -83,6 +83,8 @@ public final class Modules {
         List<String> unknown = new ArrayList<>();
         for (String key : p.stringPropertyNames()) {
             boolean known = OTHER_KEYS.contains(key);
+            // the maker's list of bad mod versions (0.30): bad_version.1, bad_version.2 ... are not typos
+            known |= key.toLowerCase(java.util.Locale.ROOT).startsWith("bad_version");
             for (Part part : Part.values()) known |= part.key.equals(key) || part.oldKey.equals(key);
             if (!known) unknown.add(key);
         }

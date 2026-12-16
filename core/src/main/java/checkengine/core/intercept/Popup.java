@@ -40,7 +40,7 @@ import javax.swing.WindowConstants;
 
 /**
  * The Check Engine window before the game loads, drawn by the parts kit: the same card, lamps, rows and button bar
- * as the game's screens. Plain Swing, so it can open before Minecraft (and its window) exists. Every page is a
+ * as the game's screens. Every page is the same size (0.30). Plain Swing, so it can open before Minecraft (and its window) exists. Every page is a
  * {@link Page}; {@link PageCard} lays it out, and one {@link CardPanel} draws it and takes the mouse and keys.
  *
  * <p>Size: the card is laid out on the game's default window (427 x 240) and every kit pixel is a whole number of
@@ -78,11 +78,14 @@ final class Popup {
 
     /**
      * Screen pixels per kit pixel on a screen this size: the biggest whole step whose 427 x 240 still leaves room
-     * around it (at most 80% of the height, 90% of the width). 1280 x 720: 2, 1920 x 1080: 3, 2560 x 1440: 4.
+     * around it (at most 80% of the height, 90% of the width), and never more than 3 (0.30: the 1440p window
+     * was too big). 1280 x 720: 2, 1920 x 1080 and bigger: 3.
      */
+    static final int MAX_SCALE = 3;
+
     static int scaleFor(int screenWidth, int screenHeight) {
         int s = 1;
-        while (H * (s + 1) * 10 <= screenHeight * 8 && W * (s + 1) * 10 <= screenWidth * 9) s++;
+        while (s < MAX_SCALE && H * (s + 1) * 10 <= screenHeight * 8 && W * (s + 1) * 10 <= screenWidth * 9) s++;
         return s;
     }
 
@@ -244,7 +247,7 @@ final class Popup {
         }
         sections.add(new Section(m.level() == Level.WILL_FAIL ? t("whats_wrong")
                 : LaunchIntercept.searchDone(m.level()) ? (!named ? t("what_it_found") : m.stripMineConfigs() ? t("the_bad_config") : t("the_bad_mod"))
-                : m.level() == Level.STOPPED ? t("last_stop") : t("last_crash"), tone, LaunchIntercept.searchDone(m.level()) ? Icon.CHECK : Icon.ALERT, problem));
+                : m.level() == Level.STOPPED || m.level() == Level.SAFE_START ? t("last_stop") : t("last_crash"), tone, LaunchIntercept.searchDone(m.level()) ? Icon.CHECK : Icon.ALERT, problem));
         if (!m.changed().isEmpty()) {
             sections.add(new Section(m.changedSince() == null ? t("changed") : t("changed_since", m.changedSince()), Tone.AMBER,
                     Icon.CHANGED, m.changed().stream().map(Line::text).toList()));
@@ -260,6 +263,11 @@ final class Popup {
         List<Action> actions = new ArrayList<>();
         if (m.quitFix() != null) actions.add(Action.does(t("quit_and_fix"), Tone.GREEN, () -> {
             m.quitFix().run();
+            choice.set(Choice.QUIT);
+            d.dispose();
+        }));
+        if (m.quitFix() instanceof LaunchIntercept.QuitFixes two) actions.add(Action.does(two.secondLabel(), Tone.GREY, () -> {
+            two.second().run();
             choice.set(Choice.QUIT);
             d.dispose();
         }));
@@ -331,6 +339,10 @@ final class Popup {
                     Line.text(t("unlock.why")), Line.text(t("unlock.how")), Line.dim(t("unlock.then_back")))));
         }
         LaunchIntercept.GoBackOffer offer = m.goBackRun();
+        if (!offer.worlds().isEmpty()) {
+            sections.add(new Section(t("goback.worlds"), Tone.RED, Icon.ALERT, List.of(
+                    Line.strong(LaunchIntercept.worldsPlayed(offer.worlds())), Line.text(t("goback.worlds.why")), Line.text(t("goback.worlds.copy")))));
+        }
         sections.add(new Section(t("goback.what_changes"), Tone.AMBER, Icon.CHANGED, list));
         if (offer.choice()) {
             sections.add(new Section(t("goback.configs"), Tone.BLUE, Icon.INFO, List.of(
@@ -485,7 +497,8 @@ final class Popup {
     /** The fault code of the first problem: "CE-01". What it means is on the "?" page. */
     static String faultCode(Message m) {
         if (m.level() == Level.MAY_FAIL) return "CE-09";
-        if (m.level() == Level.STOPPED) return "CE-11";
+        if (m.level() == Level.STOPPED) return "CE-15";
+        if (m.level() == Level.SAFE_START) return "CE-12";
         if (LaunchIntercept.searchDone(m.level())) return "CE-10";
         String p = m.problems().get(0).toLowerCase(java.util.Locale.ROOT);
         if (p.contains("fabric version") || p.contains("wrong build")) return "CE-02";
@@ -498,7 +511,7 @@ final class Popup {
 
     /** The window and what every page in it shares. */
     record Frame(JDialog dialog, Letters letters, int scale, PackInfo pack, Path gameDir) {
-        /** Shows a page in the window, sized to fit it and kept centred where it was. Esc runs {@code escape}. */
+        /** Shows a page in the window, which stays where it is: every page is the same size. Esc runs {@code escape}. */
         void show(Page page, Runnable escape) {
             boolean helpPage = page.tone() == Tone.BLUE || page.headline().equals(t("copied.title"));
             CardPanel[] self = new CardPanel[1];
@@ -633,7 +646,7 @@ final class Popup {
 
         private void relayout() {
             Canvas m = measure();
-            laid = Card.layout(m, W, H, spec, scroll);
+            laid = Card.layoutFull(m, W, H, spec, scroll);
             scroll = laid.body().scroll();
         }
 

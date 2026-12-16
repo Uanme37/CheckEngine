@@ -129,10 +129,79 @@ public final class ConfigCheckpoint {
         }
     }
 
+    // ---- config files mods write back by themselves (0.30) ----
+
+    /** checkengine/config-rewrites.properties: config path -> how many working launches in a row the game changed it in. */
+    static final String REWRITES = "config-rewrites.properties";
+    /** Changed while the game ran in this many working launches in a row: the mod rewrites it, nobody edited it. */
+    static final int REWRITTEN_AFTER = 2;
+
+    /**
+     * Call when a launch is settled as one that worked, before its configs go into the checkpoint. Counts each config
+     * file the running game changed between {@code from} and {@code until} (ms). A file it left alone this time starts
+     * over: only a file that changes every time is the mod's own doing.
+     */
+    static void countRewrites(Path gameDir, Path checkEngineFolder, long from, long until) {
+        try {
+            Map<String, String> old = index(checkEngineFolder.resolve(FOLDER));
+            if (old.isEmpty()) return;
+            Properties before = rewrites(checkEngineFolder), now = new Properties();
+            for (Map.Entry<String, Path> e : files(gameDir).entrySet()) {
+                String was = old.get(e.getKey());
+                long m = modified(e.getValue());
+                if (was == null || m < from || m > until || was.equals(checksum(e.getValue()))
+                        || sameButComments(e.getValue(), savedCopy(checkEngineFolder, e.getKey()))) continue;
+                now.setProperty(e.getKey(), Integer.toString(count(before, e.getKey()) + 1));
+            }
+            if (now.equals(before)) return;
+            try (Writer out = Files.newBufferedWriter(checkEngineFolder.resolve(REWRITES), StandardCharsets.UTF_8)) {
+                PropertiesFile.store(now, out, "Check Engine: config files the game changed by itself in the last working launches");
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // then they are listed as changes, as before
+        }
+    }
+
+    private static Properties rewrites(Path checkEngineFolder) {
+        Properties p = new Properties();
+        Path file = checkEngineFolder.resolve(REWRITES);
+        if (!Files.isRegularFile(file)) return p;
+        try (Reader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            p.load(in);
+        } catch (IOException | IllegalArgumentException e) {
+            return new Properties();
+        }
+        return p;
+    }
+
+    private static int count(Properties rewrites, String path) {
+        try {
+            return Integer.parseInt(rewrites.getProperty(path, "0"));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * As {@link #changes(Path, Path)}; {@code rewritten} gets the changed files that are no change: a mod writes them back in every launch ({@link #REWRITTEN_AFTER}
+     * working ones in a row), and this time too the game was running when the file was written. An edit made while the
+     * game was closed is always a change.
+     */
+    public static List<Change> changes(Path gameDir, Path checkEngineFolder, List<String> rewritten) {
+        return compare(gameDir, checkEngineFolder, rewritten);
+    }
+
     /** Which config files differ from the last launch that worked, newest change first. Empty when there's no checkpoint. */
     public static List<Change> changes(Path gameDir, Path checkEngineFolder) {
+        return compare(gameDir, checkEngineFolder, new ArrayList<>());
+    }
+
+    /** The changes; the files mods rewrite by themselves go into {@code rewritten} instead. */
+    private static List<Change> compare(Path gameDir, Path checkEngineFolder, List<String> rewritten) {
         Map<String, String> old = index(checkEngineFolder.resolve(FOLDER));
         if (old.isEmpty()) return List.of();
+        Properties rewrites = rewrites(checkEngineFolder);
+        LaunchRecord.Ran ran = LaunchRecord.ran(checkEngineFolder);
         List<Change> out = new ArrayList<>();
         Map<String, Path> now = files(gameDir);
         for (Map.Entry<String, Path> e : now.entrySet()) {
@@ -144,7 +213,9 @@ public final class ConfigCheckpoint {
                     // Only comments changed (many mods stamp the date on every start): that never breaks a pack
                     if (!before.equals(checksum(e.getValue()))
                             && !sameButComments(e.getValue(), savedCopy(checkEngineFolder, e.getKey()))) {
-                        out.add(new Change(Kind.CHANGED, e.getKey(), modified(e.getValue())));
+                        long m = modified(e.getValue());
+                        if (count(rewrites, e.getKey()) >= REWRITTEN_AFTER && ran.during(m)) rewritten.add(e.getKey());
+                        else out.add(new Change(Kind.CHANGED, e.getKey(), m));
                     }
                 } catch (IOException ignored) {
                     // unreadable right now: can't tell
@@ -240,6 +311,25 @@ public final class ConfigCheckpoint {
     private static boolean notOurs(Path p) {
         String name = p.getFileName().toString();
         return !name.equals(PackInfo.FILE) && !name.equals(PackInfo.EXAMPLE_FILE);
+    }
+
+    /**
+     * What a config file says, as one short text: the same for two files {@link #sameButComments} calls the same by
+     * their lines. "-" when there is no such file.
+     */
+    public static String fingerprint(Path file) {
+        if (!Files.isRegularFile(file)) return "-";
+        try {
+            List<String> lines = withoutComments(file);
+            if (!file.getFileName().toString().toLowerCase(Locale.ROOT).matches(".*\\.(js|ts|zs|mcfunction)$")) {
+                java.util.Collections.sort(lines);
+            }
+            CRC32 crc = new CRC32();
+            crc.update(String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
+            return Long.toHexString(crc.getValue());
+        } catch (IOException | RuntimeException e) {
+            return "?";
+        }
     }
 
     /** Whether two config files differ only in comment lines ("#..." or "//..."). */

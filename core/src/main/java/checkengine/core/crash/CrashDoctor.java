@@ -98,6 +98,13 @@ public final class CrashDoctor {
             return culprit == null ? null : names.text(culprit, List.of(culprit), false);
         }
 
+        /** Why {@code s} is suspected, as a player reads it: the other mods in the reason by name too. */
+        public String reason(CrashTranslator.Suspect s, checkengine.core.scan.ModNames names) {
+            List<String> ids = new java.util.ArrayList<>(blamed());
+            ids.addAll(main().mods());
+            return names.text(s.reason(), ids, false);
+        }
+
         /** The same crash with what changed since the pack last worked (known once the pack scan is done). */
         public LastCrash withChanges(Changes changes) {
             return new LastCrash(file, when, explained, changes, keyLines, culprit, culpritVersion, beforeInstall,
@@ -234,11 +241,13 @@ public final class CrashDoctor {
         }
 
         /** The toast instead of Mechanic when the mod it blamed is gone or changed: {title, text}, else null. */
-        public String[] sinceToast(Since since) {
+        public String[] sinceToast(Since since, checkengine.core.scan.ModNames names) {
+            // the mod may be gone from the modpack: then its name is the one the crash report's own mod list gives
+            String mod = culprit(names.rememberingNames(reportNames()));
             return switch (since) {
-                case GONE -> new String[] {"Check Engine: Looks fixed", culprit + " crashed the game before. It's gone now."};
+                case GONE -> new String[] {"Check Engine: Looks fixed", mod + " crashed the game before. It's gone now."};
                 case CHANGED -> new String[] {"Check Engine: Might be fixed",
-                        culprit + " crashed the game before. It's a new version now."};
+                        mod + " crashed the game before. It's a new version now."};
                 default -> null;
             };
         }

@@ -44,6 +44,8 @@ public final class GoBack {
     public static final String KEPT_OLD = "kept-old-versions";
     /** Record key "after": the jars that are on once Go back is done (their names, hashed). */
     private static final String AFTER = "after";
+    /** Record keys "config_after.<path>": what a config file says once Go back put it back ("-" = it isn't there). */
+    private static final String CONFIG_AFTER = "config_after.";
     /**
      * A note the title screen leaves with what it saves: the mods are no longer as Go back left them. When that
      * launch then counts as one that worked, the record is set aside ({@link #tidy}).
@@ -63,9 +65,16 @@ public final class GoBack {
      * @param note     why no old jars were kept at all ("on another drive"), or null
      * @param since    when the pack last worked ("2026-10-28T10:00"), or null
      * @param jarNames jar file -> the name of the mod in it, as the jar calls itself: lines name mods, not files
+     * @param rewritten config files a mod writes back in every launch: not changes, only counted (0.30)
      */
     public record Plan(List<String> turnOff, List<Restore> restore, List<String> notKept,
-                       List<ConfigCheckpoint.Change> configs, String note, String since, Map<String, String> jarNames) {
+                       List<ConfigCheckpoint.Change> configs, String note, String since, Map<String, String> jarNames,
+                       List<String> rewritten) {
+        public Plan(List<String> turnOff, List<Restore> restore, List<String> notKept,
+                    List<ConfigCheckpoint.Change> configs, String note, String since, Map<String, String> jarNames) {
+            this(turnOff, restore, notKept, configs, note, since, jarNames, List.of());
+        }
+
         public Plan(List<String> turnOff, List<Restore> restore, List<String> notKept,
                     List<ConfigCheckpoint.Change> configs, String note, String since) {
             this(turnOff, restore, notKept, configs, note, since, Map.of());
@@ -196,14 +205,15 @@ public final class GoBack {
                 notKept.add(old.name() + " " + old.version());
             }
         }
-        List<ConfigCheckpoint.Change> configs = ConfigCheckpoint.changes(gameDir, checkEngineFolder);
+        List<String> rewritten = new ArrayList<>();
+        List<ConfigCheckpoint.Change> configs = ConfigCheckpoint.changes(gameDir, checkEngineFolder, rewritten);
         Map<String, String> names = new java.util.HashMap<>();
         for (String j : turnOff) {
             ModJar jar = jars.get(j);
             String n = jar == null || jar.mods().isEmpty() ? null : jar.mods().get(0).displayName();
             if (n != null && !n.isBlank() && !n.contains("$")) names.put(j, n.strip());
         }
-        return new Plan(turnOff, restore, notKept, configs, note, last.time(), Map.copyOf(names));
+        return new Plan(turnOff, restore, notKept, configs, note, last.time(), Map.copyOf(names), rewritten);
     }
 
     /** Whether {@code live} is still the jar that was kept (or its version is just a placeholder that wasn't read). */
@@ -255,6 +265,10 @@ public final class GoBack {
         Path undo = withConfigs ? ConfigCheckpoint.undoFolder(checkEngineFolder) : null;
         Properties p = new Properties();
         p.setProperty("time", LocalDateTime.now().withNano(0).toString());
+        // Put it back says "including what made it crash" only when something crashed (0.30 round, F12)
+        if (crashedSince(checkEngineFolder, plan.since()) || (earlier != null && earlier.getProperty("crashed") != null)) {
+            p.setProperty("crashed", "true");
+        }
         p.setProperty("off", joined(earlier, "off", off));
         p.setProperty("in", joined(earlier, "in", putIn));
         p.setProperty("on", joined(earlier, "on", on));
@@ -270,6 +284,7 @@ public final class GoBack {
             for (String k : List.of("configs", "added_configs", "configs_pending")) {
                 if (earlier.getProperty(k) != null) p.setProperty(k, earlier.getProperty(k));
             }
+            for (String k : earlier.stringPropertyNames()) if (k.startsWith(CONFIG_AFTER)) p.setProperty(k, earlier.getProperty(k));
         }
         // the jars that are on once this is done: a later start with other jars means the player has moved on
         Set<String> after = liveJars(mods);
@@ -282,6 +297,11 @@ public final class GoBack {
             p.setProperty("added_configs", String.join("|", plan.configs().stream()
                     .filter(c -> c.kind() == ConfigCheckpoint.Kind.REMOVED).map(ConfigCheckpoint.Change::path).toList()));
             if (configsLater) p.setProperty("configs_pending", "true");
+            // what each of them says once it is back: the only thing a Go back without mods can be compared with (0.30)
+            for (ConfigCheckpoint.Change c : plan.configs()) {
+                p.setProperty(CONFIG_AFTER + c.path(), c.kind() == ConfigCheckpoint.Kind.ADDED ? "-"
+                        : ConfigCheckpoint.fingerprint(ConfigCheckpoint.savedCopy(checkEngineFolder, c.path())));
+            }
         }
         // The record first: whatever happens next, Put it back knows everything Go back may have touched
         store(checkEngineFolder.resolve(FILE), p);
@@ -353,6 +373,10 @@ public final class GoBack {
      */
     private static void putIn(Path kept, Path target) throws IOException {
         try {
+            // Prism and MultiMC mark a mod with a second name as linked: there it is a copy
+            if (KeptJars.linkMarked(target.getParent() == null ? null : target.getParent().getParent())) {
+                throw new IOException("a copy in Prism");
+            }
             Files.createLink(target, kept);
         } catch (IOException | UnsupportedOperationException e) {
             Path part = target.resolveSibling(target.getFileName() + ".part");
@@ -486,6 +510,28 @@ public final class GoBack {
         return new PutBackPlan(List.copyOf(on), List.copyOf(off), configs, p.getProperty("time"));
     }
 
+    /** Whether a start crashed or failed after the modpack last worked ({@code since}, ISO time; null = unknown: no). */
+    static boolean crashedSince(Path checkEngineFolder, String since) {
+        if (since == null) return false;
+        long from;
+        try {
+            from = LocalDateTime.parse(since).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        } catch (RuntimeException e) {
+            return false;
+        }
+        for (checkengine.core.scan.StartLog.Entry e : checkengine.core.scan.StartLog.load(checkEngineFolder)) {
+            if (e.started() > from && (e.end() == checkengine.core.scan.StartLog.End.FAILED
+                    || e.end() == checkengine.core.scan.StartLog.End.CRASHED)) return true;
+        }
+        return false;
+    }
+
+    /** Whether the Go back that Put it back would undo came after a crash (see {@link #crashedSince}). */
+    public static boolean putBackAfterCrash(Path checkEngineFolder) {
+        Properties p = load(checkEngineFolder.resolve(FILE));
+        return p != null && p.getProperty("crashed") != null;
+    }
+
     /**
      * The same plan in lines a player reads before pressing Put it back, one per mod, by the mod's own name
      * ("Switch off: Demo Machines"). Empty when there is nothing to put back.
@@ -574,11 +620,50 @@ public final class GoBack {
         for (String f : lines(checkEngineFolder.resolve(StripMine.PENDING_FILE))) if (off.contains(f)) return false;
         Set<String> live = liveJars(mods);
         String after = p.getProperty(AFTER);
-        if (after != null) return !after.equals(namesHash(live));
+        if (after != null) return !after.equals(namesHash(live)) || configsMovedOn(gameDir, checkEngineFolder, p);
         for (String f : names(mods, p.getProperty("in"))) if (!live.contains(f)) return true;
         for (String f : names(mods, p.getProperty("on"))) if (!live.contains(f)) return true;
         for (String f : off) if (live.contains(f)) return true;
         return false;
+    }
+
+    /**
+     * For a Go back that only put configs back (0.30): whether one of those configs says something else by now. Then
+     * Put it back would no longer undo a Go back, it would put older settings over newer ones. A file a mod writes
+     * back by itself in every launch doesn't count, and neither does a record from before 0.30, which doesn't have
+     * what they said.
+     */
+    private static boolean configsMovedOn(Path gameDir, Path checkEngineFolder, Properties p) {
+        for (String k : List.of("off", "in", "on")) if (!split(p.getProperty(k)).isEmpty()) return false;
+        if (p.getProperty("configs") == null || "true".equals(p.getProperty("configs_pending"))) return false;
+        List<String> rewritten = null;
+        for (String k : p.stringPropertyNames()) {
+            if (!k.startsWith(CONFIG_AFTER)) continue;
+            String path = k.substring(CONFIG_AFTER.length());
+            Path live = inside(gameDir, path);
+            if (live == null || p.getProperty(k).equals(ConfigCheckpoint.fingerprint(live))) continue;
+            if (rewritten == null) ConfigCheckpoint.changes(gameDir, checkEngineFolder, rewritten = new ArrayList<>());
+            if (!rewritten.contains(path)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The one quiet line before loading (0.30) after mods changed: "3 mods changed since it last worked. Go back is
+     * ready." Null when no mod changed, or when Go back couldn't undo any of it. Reads the jars: off the game's thread.
+     */
+    public static String readyLine(Path gameDir, Path checkEngineFolder, Changes changes) {
+        if (changes == null) return null;
+        long n = changes.changes().stream().filter(c -> c.type() != Changes.Type.CONFIG && !c.id().equals("minecraft")
+                && !c.id().equals("loader") && !c.id().equals("checkengine")).count();
+        if (n == 0) return null;
+        try {
+            Plan plan = plan(gameDir, checkEngineFolder);
+            if (!plan.hasMods()) return null;
+            return n == 1 ? checkengine.core.text.Lang.get("window.ready.one") : checkengine.core.text.Lang.get("window.ready.many", n);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     /**

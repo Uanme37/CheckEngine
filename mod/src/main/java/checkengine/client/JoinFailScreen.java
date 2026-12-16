@@ -32,6 +32,38 @@ final class JoinFailScreen {
 
     private JoinFailScreen() {}
 
+    /**
+     * A kick that mods cause (0.30): one message too big, or one the game couldn't read. Null when the text on the
+     * kick screen is neither, and then the game's own screen stays as it is.
+     */
+    static Screen kick(Screen back, String reason) {
+        checkengine.core.scan.Report report = BootCheck.ready();
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        if (report != null) {
+            for (checkengine.core.model.ModJar jar : report.jars()) {
+                jar.mods().forEach(m -> ids.add(m.modId()));
+                jar.nestedMods().forEach(m -> ids.add(m.modId()));
+            }
+        }
+        checkengine.core.crash.KickReasons.Result r = checkengine.core.crash.KickReasons.of(reason, ids);
+        if (r == null) return null;
+        Runnable close = () -> Minecraft.getInstance().setScreen(back);
+        String key = r.kind() == checkengine.core.crash.KickReasons.Kind.TOO_BIG ? "checkengine.kick.big" : "checkengine.kick.unreadable";
+        List<Block> body = new ArrayList<>();
+        body.add(new Card.Para(tr(key + ".1"), Kit.TEXT));
+        // whose message it was is a fact from the kick text itself, so it gets no confidence word
+        if (r.mod() != null && report != null) {
+            body.add(new Card.Para(tr("checkengine.kick.mod",
+                    checkengine.core.scan.ModNames.of(report).shown(r.mod())), Kit.TEXT));
+        }
+        body.add(new Card.Gap(3));
+        body.add(new Card.Lamp(Card.LampKind.WARNING, tr(key + ".2"), Kit.TEXT));
+        body.add(new Card.Gap(3));
+        body.add(new Card.Para(tr("checkengine.kick.back"), Kit.MUTED));
+        return CardScreen.page(Kit.Icon.AMBER_LAMP, tr(key + ".name"), tr(key + ".sub"), Kit.AMBER, body, List.of(), false,
+                List.of(new Card.Button("close", tr("checkengine.screen.continue"))), close).on("close", close);
+    }
+
     /** @param recentOnly only use a kick from the last two minutes (the player was just kicked) */
     static Screen of(Screen back, boolean recentOnly) {
         Runnable close = () -> Minecraft.getInstance().setScreen(back);
@@ -42,7 +74,7 @@ final class JoinFailScreen {
         } catch (Exception e) {
             log = null;
         }
-        JoinFailure.Result r = log == null ? null : JoinFailure.fromLog(log);
+        JoinFailure.Result r = log == null ? null : JoinFailure.fromLog(log, BootCheck.ready());
         if (r != null && recentOnly && !recent(log)) r = null;
         if (r == null) {
             // The reason is on the server: say who can find it.
@@ -59,7 +91,7 @@ final class JoinFailScreen {
     /** On the title screen: the last session had a kick nobody explained (the popup missed it). Null when none. */
     static Screen lastSession(Screen next) {
         JoinFailure.Result r = JoinFailure.lastSession(FMLPaths.GAMEDIR.get(),
-                BootCheck.outputFolder());
+                BootCheck.outputFolder(), BootCheck.ready());
         if (r == null) return null;
         return explained(r, tr("checkengine.join.failed.last.name"), () -> {
             JoinFailure.markShown(BootCheck.outputFolder(), r);

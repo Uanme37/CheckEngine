@@ -137,7 +137,7 @@ public class EarlyCheck implements IDependencyLocator {
         String stoodOpen = LaunchIntercept.windowLine();
         if (stoodOpen != null) LOGGER.info("Check Engine: {}", stoodOpen);
         if (choice == LaunchIntercept.Choice.QUIT) {
-            LOGGER.info("Check Engine: the player chose Quit before loading");
+            LOGGER.info("Check Engine: {}", LaunchIntercept.quitLine());
             System.exit(0);
         }
     }
@@ -159,7 +159,7 @@ public class EarlyCheck implements IDependencyLocator {
         String stoodOpen = LaunchIntercept.windowLine();
         if (stoodOpen != null) LOGGER.info("Check Engine: {}", stoodOpen);
         if (choice == LaunchIntercept.Choice.QUIT) {
-            LOGGER.info("Check Engine: the player chose Quit before loading");
+            LOGGER.info("Check Engine: {}", LaunchIntercept.quitLine());
             System.exit(0);
         }
     }
@@ -213,5 +213,20 @@ public class EarlyCheck implements IDependencyLocator {
                 return null;
             }
         }));
+        EarlyHandoff.scan().thenAccept(EarlyCheck::sayReady);
+    }
+
+    /** One line in the log after mods changed: Go back is ready (0.30). Not on the loading screen: it faded too fast to read. */
+    private static void sayReady(Report scan) {
+        try {
+            if (scan == null || FMLLoader.getDist() != Dist.CLIENT) return;
+            Path game = FMLPaths.GAMEDIR.get(), folder = game.resolve("checkengine");
+            if (StripMine.running(folder) != null || !checkengine.core.scan.Modules.load(game).on(checkengine.core.scan.Modules.Part.IGNITION)) return;
+            String line = checkengine.core.strip.GoBack.readyLine(game, folder, scan.changes());
+            if (line == null) return;
+            LOGGER.info("Check Engine: {}", line);
+        } catch (Throwable t) {
+            LOGGER.warn("Check Engine: couldn't say whether Go back is ready", t);
+        }
     }
 }

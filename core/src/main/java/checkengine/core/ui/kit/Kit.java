@@ -13,18 +13,20 @@ import java.util.List;
  *   <li>the body sits on the panel with single divider lines, wraps text without shadow, and scrolls when too tall;</li>
  *   <li>one button bar at the bottom: main actions left (copper only for a recommended one), the closing word right;
  *   when it doesn't fit, the buttons' side padding shrinks from 8 to 4 first, then a droppable button moves away;</li>
- *   <li>only the 16 colours below.</li>
+ *   <li>only the 17 colours below.</li>
  * </ul>
  * Nothing here knows about Minecraft: screens hand in a {@link Canvas}.
  */
 public final class Kit {
-    // The 16 colours.
+    // The 17 colours.
     public static final int VOID = 0x0B0D12, RECESS = 0x171A22, FACE = 0x2B303B, RAISED = 0x3E4553, BEVEL = 0x5E6777,
             MUTED = 0xA9AFBC, TEXT = 0xF2F0E8, GREEN = 0x4FD06A, GREEN_D = 0x1F7A3A, AMBER = 0xF2B233,
             AMBER_D = 0x9A5F12, RED = 0xE8503F, RED_D = 0x8E211C, COPPER = 0xC4733D, PAPER = 0xDCCFA8,
-            PAPER_D = 0x9C8B63;
+            PAPER_D = 0x9C8B63,
+            // UAN blue (0.30): only a mod's name inside a line, never anything you can click
+            NAME = 0x3B82F6;
     public static final List<Integer> PALETTE = List.of(VOID, RECESS, FACE, RAISED, BEVEL, MUTED, TEXT, GREEN, GREEN_D,
-            AMBER, AMBER_D, RED, RED_D, COPPER, PAPER, PAPER_D);
+            AMBER, AMBER_D, RED, RED_D, COPPER, PAPER, PAPER_D, NAME);
 
     /** Card width, side margin inside the card, gap between buttons, heights of a button, a tab and a text line. */
     public static final int CARD = 404, MARGIN = 10, GAP = 6, BUTTON_H = 20, SMALL_H = 14, TAB_H = 15, LINE = 10,

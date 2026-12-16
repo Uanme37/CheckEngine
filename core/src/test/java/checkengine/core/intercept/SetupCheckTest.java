@@ -209,4 +209,57 @@ class SetupCheckTest {
         assertTrue(LaunchIntercept.enabled(folder));
         assertFalse(Files.readString(folder.resolve(LaunchIntercept.SETTINGS_FILE)).matches("(?s).*\\d{2}:\\d{2}:\\d{2}.*"), "no date line");
     }
+
+    // ---- 0.30: the folder and the disk ----
+
+    @Test
+    void anAlmostFullDiskGetsAWindowWithTheRealNumber() {
+        assertNull(SetupCheck.disk(-1), "can't be read: say nothing");
+        assertNull(SetupCheck.disk(SetupCheck.LOW_DISK_MB));
+        assertNull(SetupCheck.disk(500_000));
+        SetupCheck.Warning w = SetupCheck.disk(350);
+        assertEquals("THE DISK IS ALMOST FULL", w.headline());
+        assertEquals("Has 350 MB free", w.codeLabel());
+        assertEquals("The disk this modpack is on has only 350 MB free.", w.problem());
+        assertEquals("CE-14", w.code());
+        assertFalse(w.quitFirst(), "the game can still be played: Continue is the main button");
+        assertEquals("Has 1.5 GB free", SetupCheck.disk(1536).codeLabel());
+    }
+
+    @Test
+    void aModpackInsideOneDriveOrProgramFilesGetsAWindowWithoutAnyPath() {
+        java.util.Map<String, String> none = java.util.Map.of();
+        assertNull(SetupCheck.folder(Path.of("C:/Games/Instances/Demo Realms"), none));
+        assertNull(SetupCheck.folder(Path.of("C:/Users/Alex/curseforge/minecraft/Instances/Demo Realms"), none));
+
+        SetupCheck.Warning one = SetupCheck.folder(Path.of("C:/Users/Alex/OneDrive/Games/Instances/Demo Realms"), none);
+        assertEquals("THE MODPACK IS INSIDE ONEDRIVE", one.headline());
+        assertEquals("CE-13", one.code());
+        SetupCheck.Warning work = SetupCheck.folder(Path.of("C:/Users/Alex/OneDrive - Demo Company/Instances/Demo Realms"), none);
+        assertEquals("ignore_folder_onedrive", work.key());
+        SetupCheck.Warning files = SetupCheck.folder(Path.of("C:/Program Files (x86)/Launcher/Instances/Demo Realms"), none);
+        assertEquals("THE MODPACK IS INSIDE PROGRAM FILES", files.headline());
+        assertEquals("ignore_folder_program_files", files.key());
+        // a OneDrive folder that was renamed is only known from the environment
+        SetupCheck.Warning moved = SetupCheck.folder(Path.of("D:/Cloud/Instances/Demo Realms"), java.util.Map.of("OneDrive", "D:/Cloud"));
+        assertEquals("ignore_folder_onedrive", moved.key());
+        assertNull(SetupCheck.folder(Path.of("D:/Games/Demo Realms"), java.util.Map.of("OneDrive", "D:/Cloud", "ProgramFiles", "C:/Program Files")));
+
+        for (SetupCheck.Warning w : new SetupCheck.Warning[] {one, work, files, moved}) {
+            String text = w.toText();
+            for (String never : new String[] {"Alex", "Users", "C:", "D:", "Demo Company", "Instances", "Cloud"}) {
+                assertFalse(text.contains(never), "no part of the path is shown or saved: '" + never + "' in " + text);
+            }
+        }
+    }
+
+    @Test
+    void dontAskAgainWorksForTheFolderAndDiskWindowsToo() {
+        assertFalse(SetupCheck.ignored(game, "ignore_disk"));
+        SetupCheck.ignore(game, "ignore_disk");
+        SetupCheck.ignore(game, "ignore_folder_onedrive");
+        assertTrue(SetupCheck.ignored(game, "ignore_disk"));
+        assertTrue(SetupCheck.ignored(game, "ignore_folder_onedrive"));
+        assertFalse(SetupCheck.ignored(game, "ignore_folder_program_files"));
+    }
 }

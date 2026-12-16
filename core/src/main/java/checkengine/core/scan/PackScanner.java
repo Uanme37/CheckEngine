@@ -194,6 +194,9 @@ public final class PackScanner {
         if (changes != null) findings.addAll(SettingsReset.check(changes, modsFolder.getParent(),
                 modsFolder.getParent().resolve("checkengine")));
 
+        // versions the modpack's maker listed as bad (0.30): a warning with the maker's reason
+        findings.addAll(BadVersions.check(modsFolder.toAbsolutePath().getParent(), loaded));
+
         // Two copies of one mod would report its dependency problems twice.
         List<Finding> unique = new ArrayList<>(new java.util.LinkedHashSet<>(findings));
         unique.sort(Comparator.comparing(Finding::severity).thenComparing(Finding::code).thenComparing(Finding::title));

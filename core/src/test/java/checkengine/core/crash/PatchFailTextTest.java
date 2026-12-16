@@ -44,7 +44,7 @@ class PatchFailTextTest {
         assertEquals("demomachines's code patch failed", f.title());
         assertFalse(f.fix().contains("couldn't tell which mod did this"), f.fix());
         assertTrue(f.fix().contains("Check Engine can't tell which other mod caused it."), f.fix());
-        assertTrue(f.fix().contains("the Changed tab lists them"), f.fix());
+        assertTrue(f.fix().contains("the Fix tab lists what changed."), f.fix());
         assertTrue(f.fix().contains("Press Find the Bad Mod to search for it"), f.fix());
     }
 

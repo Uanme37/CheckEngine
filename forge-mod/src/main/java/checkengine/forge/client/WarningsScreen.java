@@ -208,9 +208,11 @@ final class WarningsScreen {
         body.add(new Card.Para(undo + ".", Kit.TEXT));
         // every mod it would move, by name, read from the mods folder as it is now: nothing is switched unseen
         for (String line : GoBack.putBackLines(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder())) {
-            body.add(new Card.Para(line, Kit.TEXT));
+            body.add(new Card.Para(checkengine.core.ui.ModLine.parts("", line, Kit.TEXT, Kit.NAME)));
         }
-        body.add(new Card.Para(tr("checkengine.settings.putback.what"), Kit.MUTED));
+        // "including what made it crash" only when something did crash before Go back (0.30 round)
+        body.add(new Card.Para(tr(GoBack.putBackAfterCrash(BootCheck.outputFolder()) ? "checkengine.settings.putback.what"
+                : "checkengine.settings.putback.what.no_crash"), Kit.MUTED));
         body.add(new Card.Gap(5));
         // the .disabled words only when there are old versions to switch off again
         body.add(new Card.Lamp(Card.LampKind.WORKED, tr(checkengine.core.strip.GoBack.putBackTurnsOff(BootCheck.outputFolder())
@@ -258,9 +260,9 @@ final class WarningsScreen {
         int n = done.said().size();
         out.add(new Card.Para(!done.complete() ? tr("checkengine.putback.partly")
                 : n == 1 ? tr("checkengine.putback.done_count.one") : tr("checkengine.putback.done_count.many", n), Kit.TEXT));
-        for (String line : done.now()) out.add(new Card.Para(line, Kit.TEXT));
-        for (String line : done.nextStart()) out.add(new Card.Para(line, Kit.AMBER));
-        for (String line : done.left()) out.add(new Card.Para(line, Kit.AMBER));
+        for (String line : done.now()) out.add(new Card.Para(checkengine.core.ui.ModLine.parts("", line, Kit.TEXT, Kit.NAME)));
+        for (String line : done.nextStart()) out.add(new Card.Para(checkengine.core.ui.ModLine.parts("", line, Kit.AMBER, Kit.NAME)));
+        for (String line : done.left()) out.add(new Card.Para(checkengine.core.ui.ModLine.parts("", line, Kit.AMBER, Kit.NAME)));
         return out;
     }
 

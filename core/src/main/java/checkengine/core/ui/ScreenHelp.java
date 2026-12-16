@@ -109,12 +109,16 @@ public final class ScreenHelp {
         CODES.put("CE-06", "CE-06, incompatible: two mods say they don't work together.");
         CODES.put("CE-07", "CE-07, Java version: the game runs on a Java version that may break some mods.");
         CODES.put("CE-08", "CE-08, low memory: the modpack was given less memory than it needs.");
-        CODES.put("CE-09", "CE-09, repeat crash: the last launch crashed and nothing changed, so it will very likely "
+        CODES.put("CE-09", "CE-09, repeat crash: the last launch crashed and nothing changed, so it will likely "
                 + "crash the same way.");
         CODES.put("CE-10", "CE-10, search result: Find the Bad Mod has finished.");
-        CODES.put("CE-11", "CE-11, stopped while loading: the last launch stopped before the title screen and left no "
-                + "crash report. The game's log names the mod that failed to load.");
         CODES.put("CE-11", "CE-11, crash: the game crashed during the last launch.");
+        CODES.put("CE-12", "CE-12, failed starts: the last starts all failed before the title screen, so going back to "
+                + "when it worked is offered.");
+        CODES.put("CE-13", "CE-13, folder: the modpack is in a folder that gets in the game's way.");
+        CODES.put("CE-14", "CE-14, disk space: the disk the modpack is on is almost full.");
+        CODES.put("CE-15", "CE-15, stopped while loading: the last launch stopped before the title screen and left no "
+                + "crash report. The game's log names the mod that failed to load.");
     }
 
     private ScreenHelp() {}

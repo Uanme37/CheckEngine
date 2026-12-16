@@ -151,6 +151,7 @@ class StoppedLoadingTest {
                 "no mod is named: " + m.toText());
         assertNull(m.stripMine(), "no search is offered");
 
+        stopped("[14:16:14] [main/INFO]: ModLauncher running\n", pack(false)); // it stops again, and this time the note is there
         Files.writeString(ce().resolve(checkengine.core.scan.GoodLaunch.SESSION_END), Long.toString(today("14:16:50")));
         assertNull(LaunchIntercept.repeatCrash(game, ce(), pack(false)), "the player or the launcher closed it: the exit note says so");
     }
@@ -165,8 +166,8 @@ class StoppedLoadingTest {
     @Test
     void itHasItsOwnFaultCode() throws IOException {
         Message m = LaunchIntercept.stoppedLoading("Demo Lib", null, today("14:16:20"), null, null, true);
-        assertEquals("CE-11", Popup.faultCode(m));
-        assertNotNull(checkengine.core.text.Lang.get("window.label.CE-11"));
-        assertTrue(checkengine.core.text.Lang.get("window.code.CE-11").startsWith("CE-11, stopped while loading"));
+        assertEquals("CE-15", Popup.faultCode(m));
+        assertNotNull(checkengine.core.text.Lang.get("window.label.CE-15"));
+        assertTrue(checkengine.core.text.Lang.get("window.code.CE-15").startsWith("CE-15, stopped while loading"));
     }
 }

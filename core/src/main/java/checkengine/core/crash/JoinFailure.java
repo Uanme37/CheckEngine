@@ -45,6 +45,11 @@ public final class JoinFailure {
 
     /** The last failed join in this log, explained; null when the log has none. */
     public static Result fromLog(String log) {
+        return fromLog(log, null);
+    }
+
+    /** The same, with the mods' own names from the scan ({@code report}, may be null) instead of an ID or a file's name. */
+    public static Result fromLog(String log, checkengine.core.scan.Report report) {
         if (log == null) return null;
         int at = log.lastIndexOf(MARKER);
         if (at < 0) return null;
@@ -63,7 +68,7 @@ public final class JoinFailure {
         int lineStart = log.lastIndexOf('\n', at) + 1;
         int lineEnd = log.indexOf('\n', at);
         String line = log.substring(lineStart, lineEnd < 0 ? log.length() : lineEnd).strip();
-        return new Result(player, error, mod, explain(trace, error, mod, player), line);
+        return new Result(player, error, mod, explain(trace, error, mod, player, report), line);
     }
 
     /**
@@ -71,10 +76,16 @@ public final class JoinFailure {
      * from the newest packed log, which is the session before this one. Null when there was none.
      */
     public static Result lastSession(java.nio.file.Path gameDir, java.nio.file.Path checkEngineFolder) {
+        return lastSession(gameDir, checkEngineFolder, null);
+    }
+
+    /** The same, with the mods' own names from the scan. */
+    public static Result lastSession(java.nio.file.Path gameDir, java.nio.file.Path checkEngineFolder,
+                                     checkengine.core.scan.Report report) {
         List<java.nio.file.Path> logs = GameLog.recent(gameDir, 3).stream()
                 .filter(p -> p.getFileName().toString().endsWith(".log.gz")).toList();
         if (logs.isEmpty()) return null;
-        Result r = fromLog(GameLog.read(logs.get(0)));
+        Result r = fromLog(GameLog.read(logs.get(0)), report);
         if (r == null || r.line().equals(shown(checkEngineFolder))) return null;
         return r;
     }
@@ -116,7 +127,7 @@ public final class JoinFailure {
         return null;
     }
 
-    static Finding explain(String trace, String error, String mod, String player) {
+    static Finding explain(String trace, String error, String mod, String player, checkengine.core.scan.Report report) {
         String low = trace.toLowerCase(Locale.ROOT);
         String who = player == null ? "The player" : player;
         String what = who + " was kicked with \"Invalid player data\": the server couldn't put them into the world.";
@@ -164,7 +175,7 @@ public final class JoinFailure {
         }
         // 4. Some other mod in the error
         if (mod != null) {
-            String name = name(mod);
+            String name = name(mod, report);
             return new Finding(Severity.ERROR, CODE, name + " broke the join",
                     what + " " + name + (mod.endsWith(".jar") ? " (" + mod + ")" : "")
                             + " is the first mod in the error, so it's the most likely cause." + err,
@@ -180,6 +191,17 @@ public final class JoinFailure {
 
     private static String shorten(String s) {
         return s.length() > 220 ? s.substring(0, 217) + "..." : s;
+    }
+
+    /** The mod's own name: by its ID, or by the jar it is in. Without a scan, what the ID or the file's name gives. */
+    static String name(String mod, checkengine.core.scan.Report report) {
+        if (!mod.endsWith(".jar")) return checkengine.core.scan.ModNames.of(report).shown(mod);
+        if (report != null) {
+            for (checkengine.core.model.ModJar jar : report.jars()) {
+                if (mod.equals(jar.fileName()) && !jar.mods().isEmpty()) return jar.mods().get(0).name();
+            }
+        }
+        return name(mod);
     }
 
     /** "LuckPerms-NeoForge-5.4.140.jar" -> "LuckPerms", "create-1.21.1-6.0.10.jar" -> "create"; a mod id stays as it is. */

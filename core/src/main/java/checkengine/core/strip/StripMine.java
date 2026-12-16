@@ -390,7 +390,7 @@ public final class StripMine {
         for (String f : learned) if (!keep.contains(f)) keep.add(f);
         int tries = s.retries() + 1;
         List<String> notes = new ArrayList<>(s.notes());
-        notes.add("Round " + s.round() + ": a different crash" + (title == null ? "" : " (" + title + ")")
+        notes.add("Round " + s.round() + ": a different crash" + (title == null ? "" : " (" + crashWithNames(title, modsFolder) + ")")
                 + (learned.isEmpty() ? ", trying with fewer mods off" : ", keeping " + String.join(", ", learned)
                 + " on") + " and running it again");
         State r = s.retry(keep, tries).with(s.status(), s.round(), s.suspects(), s.toDisable(), s.disabled(),

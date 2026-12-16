@@ -41,6 +41,9 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             #   With FancyMenu you can also move it in FancyMenu's editor.
             # go_back_configs: what Go back offers first. true = mods and configs, false = mods only (your modpack's own
             #   config edits stay). Players can always pick the other one.
+            # bad_version.1, bad_version.2, ...: a mod version you know breaks your modpack, written as: mod ID, version, why.
+            #   A player who has that version gets a warning with your reason. A version ending in * also matches
+            #   everything that starts with it. Example: bad_version.1=demomachines, 2.4.*, crashes when a world opens
             # step_aside: false = Check Engine keeps its crash lines and Copy for help when another crash helper mod is installed.
             #
             # Switches, all on unless set to false. Go back and recording what worked have no switch.

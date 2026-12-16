@@ -48,6 +48,7 @@ public final class KeptJars {
         GoodLaunch.clear(store);
         Files.createDirectories(mods);
         Map<String, Kept> before = index(checkEngineFolder.resolve(FOLDER));
+        if (linkMarked(modsFolder.getParent())) return keepNoLinks(modsFolder, checkEngineFolder, store, before);
         Map<String, Kept> now = new TreeMap<>();
         String note = null;
         List<Path> jars;
@@ -85,6 +86,62 @@ public final class KeptJars {
             PropertiesFile.store(p, out, "Check Engine: jars of the last launch that worked, kept as hard links in mods/");
         }
         return note;
+    }
+
+    /** The Go back tab's line in a Prism Launcher or MultiMC instance. */
+    public static final String PRISM_NOTE = "In Prism Launcher, Go back can't bring back an older version of an updated mod.";
+
+    /**
+     * Prism Launcher and MultiMC mark every mod file that has a second name ("hard linked elsewhere"): a player saw it
+     * on every mod (2026-12-14). Their instance has instance.cfg one folder above the game folder.
+     */
+    public static boolean linkMarked(Path gameDir) {
+        if (gameDir == null) return false;
+        Path up = gameDir.toAbsolutePath().normalize().getParent();
+        return up != null && Files.isRegularFile(up.resolve("instance.cfg"));
+    }
+
+    /**
+     * {@link #keep} where links show as a mark (Prism, MultiMC): no new links. Of the jars kept before, one that is
+     * still the same file as a jar in mods/ has two names: it goes (the mod is still there, so nothing is lost). One
+     * that is no longer in mods/ is the only copy of an old version: it stays (0.30).
+     */
+    private static String keepNoLinks(Path modsFolder, Path checkEngineFolder, Path store, Map<String, Kept> before)
+            throws IOException {
+        Path mods = store.resolve("mods");
+        Path old = checkEngineFolder.resolve(FOLDER).resolve("mods");
+        Map<String, Kept> now = new TreeMap<>();
+        for (Map.Entry<String, Kept> e : before.entrySet()) {
+            Path kept = old.resolve(e.getKey());
+            if (!Files.isRegularFile(kept) || alsoIn(kept, modsFolder, e.getKey())) continue;
+            // the only copy: it moves to the new set by a second name inside Check Engine's own folder (the old set
+            // is removed once the new one is in place)
+            try {
+                Files.createLink(mods.resolve(e.getKey()), kept);
+            } catch (IOException | UnsupportedOperationException ex) {
+                Files.copy(kept, mods.resolve(e.getKey()));
+            }
+            now.put(e.getKey(), e.getValue());
+        }
+        Properties p = new Properties();
+        now.forEach((n, k) -> p.setProperty(n, k.size() + "|" + k.modified() + "|" + k.sha1()));
+        p.setProperty("#note", PRISM_NOTE);
+        try (Writer out = Files.newBufferedWriter(store.resolve(INDEX), StandardCharsets.UTF_8)) {
+            PropertiesFile.store(p, out, "Check Engine: old versions kept (Prism: no copies of mods that are in mods/)");
+        }
+        return PRISM_NOTE;
+    }
+
+    /** Whether {@code kept} is the same file as the jar of that name in mods/, on or switched off. */
+    private static boolean alsoIn(Path kept, Path modsFolder, String name) {
+        for (Path p : new Path[] {modsFolder.resolve(name), modsFolder.resolve(name + ".disabled")}) {
+            try {
+                if (Files.exists(p) && Files.isSameFile(p, kept)) return true;
+            } catch (IOException ignored) {
+                // can't tell: treat it as the only copy and keep it
+            }
+        }
+        return false;
     }
 
     /** A note when links can't be made in this folder at all, or null when it was just this one jar. */

@@ -74,7 +74,7 @@ public final class NoReportStop {
      * The same answer for the in-game Last crash tab: the mod that failed to load, the other mod when the log names
      * both, and when ("2026-12-11T14:16").
      */
-    public record Shown(String mod, String other, String when) {}
+    public record Shown(String mod, String other, String when, java.util.List<String> also) {}
 
     private static String shownKey;
     private static Shown shown;
@@ -105,7 +105,8 @@ public final class NoReportStop {
                 String when = LocalDateTime.ofInstant(Instant.ofEpochMilli(previous.started()), ZoneId.systemDefault())
                         .withSecond(0).withNano(0).toString();
                 out = new Shown(modName(modsFolder, now, answer.patchFile(), answer.modId()),
-                        answer.namesBoth() ? modName(modsFolder, now, answer.otherPatch(), answer.otherId()) : null, when);
+                        answer.namesBoth() ? modName(modsFolder, now, answer.otherPatch(), answer.otherId()) : null, when,
+                        answer.namesBoth() || jars == null ? java.util.List.of() : alsoChanging(modsFolder, now, answer.line()));
             }
             shownKey = key;
             shown = out;
@@ -220,6 +221,27 @@ public final class NoReportStop {
         return new Answer(null, patch, mod, otherPatch, other, line.length() > 400 ? line.substring(0, 400) : line);
     }
 
+    /**
+     * The mods whose jars replace the same code (0.30, {@link ClashFinder}), by name; empty for any
+     * other kind of stop. About a second and a half for a big modpack, and only after this kind of crash.
+     */
+    public static java.util.List<String> alsoChanging(Path modsFolder, PackSnapshot pack, String line) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String jar : ClashFinder.findOnce(modsFolder, line)) {
+            String name = jar;
+            if (pack != null) {
+                for (PackSnapshot.Entry e : pack.mods().values()) {
+                    if (jar.equals(e.file()) && e.name() != null && !e.name().isBlank()) {
+                        name = e.name();
+                        break;
+                    }
+                }
+            }
+            if (!out.contains(name)) out.add(name);
+        }
+        return java.util.List.copyOf(out);
+    }
+
     private static String lineAt(String text, int at) {
         int from = text.lastIndexOf('\n', at) + 1;
         int to = text.indexOf('\n', at);
@@ -240,7 +262,7 @@ public final class NoReportStop {
         }
         PackSnapshot.Entry byId = idGuess == null ? null : mods.get(idGuess);
         if (byId != null && byId.name() != null && !byId.name().isBlank()) return byId.name();
-        return idGuess != null ? idGuess : patchFile;
+        return idGuess != null ? checkengine.core.scan.ModNames.NONE.shown(idGuess) : patchFile;
     }
 
     /** The file name of the jar in {@code modsFolder} with {@code patchFile} at its top, or null. Reads names only. */

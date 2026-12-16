@@ -100,7 +100,7 @@ public final class CheckEngine {
         checkengine.core.crash.JoinFailure.Result r;
         try {
             r = checkengine.core.crash.JoinFailure.fromLog(
-                    new String(java.nio.file.Files.readAllBytes(log), java.nio.charset.StandardCharsets.UTF_8)); // lenient: logs can hold odd bytes
+                    new String(java.nio.file.Files.readAllBytes(log), java.nio.charset.StandardCharsets.UTF_8), BootCheck.ready()); // lenient: logs can hold odd bytes
         } catch (java.io.IOException | RuntimeException e) {
             r = null;
         }

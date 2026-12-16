@@ -80,7 +80,7 @@ class WindowPicturesTest {
     /**
      * Draws the page as the window does, in the middle of a dark screen of this size: with the game's letters when a
      * Minecraft file is on this PC, and the system-letters fallback beside it; returns the colours of the first one
-     * (system letters are smoothed, so only the game-letters window is held to the 16 colours).
+     * (system letters are smoothed, so only the game-letters window is held to the 17 colours).
      */
     private static Set<Integer> picture(String name, Page page, int sw, int sh) throws Exception {
         int scale = Popup.scaleFor(sw, sh);
@@ -262,7 +262,8 @@ class WindowPicturesTest {
     void theWindowGrowsInWholeStepsWithTheScreen() {
         assertEquals(2, Popup.scaleFor(1280, 720));
         assertEquals(3, Popup.scaleFor(1920, 1080));
-        assertEquals(4, Popup.scaleFor(2560, 1440));
+        assertEquals(3, Popup.scaleFor(2560, 1440));
+        assertEquals(3, Popup.scaleFor(3840, 2160));
         assertEquals(1, Popup.scaleFor(800, 600));
     }
 

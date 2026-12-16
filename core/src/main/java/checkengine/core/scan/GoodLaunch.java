@@ -34,6 +34,13 @@ public final class GoodLaunch {
     public static final String SESSION_END = "session-end.txt";
 
     /**
+     * The exit notes with the start each one belongs to ("start|end", newest last, 0.30). session-end.txt alone
+     * doesn't say whose it is: a game that closes slowly writes it after the next start.
+     */
+    static final String EXIT_NOTES = "exit-notes.txt";
+    private static final int NOTES_KEPT = 8;
+
+    /**
      * Written when a Check Engine action changes the modpack on disk (mods or configs): Go back, Put it back, Switch
      * them back on, Fix it, Find the Bad Mod, Rescue world. Holds the time. A title screen saved before that time is
      * not the modpack on disk any more, so it never becomes "last worked" (2026-12-01).
@@ -96,6 +103,8 @@ public final class GoodLaunch {
                 if (System.getProperty(HOOKED) != null) return;
                 System.setProperty(HOOKED, "true");
             }
+            long started = LaunchRecord.thisGame();
+            if (started > 0) RunningGame.hold(checkEngineFolder, started);
             Runtime.getRuntime().addShutdownHook(new Thread(() -> sessionEnded(checkEngineFolder),
                     "Check Engine session end"));
         } catch (RuntimeException ignored) {
@@ -105,8 +114,14 @@ public final class GoodLaunch {
 
     /** Called as the game closes (a shutdown hook set on the title screen): when this session ended. */
     public static void sessionEnded(Path checkEngineFolder) {
+        long end = System.currentTimeMillis();
         try {
-            Files.writeString(checkEngineFolder.resolve(SESSION_END), Long.toString(System.currentTimeMillis()));
+            noteExit(checkEngineFolder, LaunchRecord.thisGame(), end);
+        } catch (IOException | RuntimeException ignored) {
+            // the plain time below still says it
+        }
+        try {
+            Files.writeString(checkEngineFolder.resolve(SESSION_END), Long.toString(end));
         } catch (IOException | RuntimeException ignored) {
             // then only the configs from the title screen count
         }
@@ -121,10 +136,11 @@ public final class GoodLaunch {
     public static String save(Path gameDir, Path checkEngineFolder, PackSnapshot snapshot) throws IOException {
         long title = System.currentTimeMillis();
         Path pending = pending(checkEngineFolder);
+        settleLate(gameDir, checkEngineFolder);
         clear(pending);
         ConfigCheckpoint.save(gameDir, checkEngineFolder, pending);
         String note = KeptJars.keep(gameDir.resolve("mods"), checkEngineFolder, pending);
-        // a Go back on record, and the mods are no longer as it left them: noted with this save, used when it counts
+        // a Go back on record, and the mods (or, when it only put configs back, those configs) are no longer as it left them: noted with this save, used when it counts
         if (checkengine.core.strip.GoBack.movedOn(gameDir, checkEngineFolder)) {
             Files.writeString(pending.resolve(checkengine.core.strip.GoBack.MOVED_ON), "The mods changed after Go back.\n");
         }
@@ -146,6 +162,17 @@ public final class GoodLaunch {
         return result;
     }
 
+    /**
+     * The game before this one was still closing when this one started, so its title screen's save was left alone.
+     * Settled now, before this game's own save takes its place: by now its exit note is there, or never comes.
+     */
+    private static void settleLate(Path gameDir, Path checkEngineFolder) {
+        Path snapshot = pending(checkEngineFolder).resolve(PackSnapshot.FILE);
+        long started = LaunchRecord.thisGame();
+        if (started <= 0 || !Files.isRegularFile(snapshot) || PackSnapshot.startedAt(snapshot) >= started) return;
+        settle(gameDir, checkEngineFolder);
+    }
+
     private static Result settleLaunch(Path gameDir, Path checkEngineFolder) {
         Path pending = pending(checkEngineFolder);
         Path snapshot = pending.resolve(PackSnapshot.FILE);
@@ -156,6 +183,9 @@ public final class GoodLaunch {
         }
         try {
             long saved = PackSnapshot.startedAt(snapshot);
+            if (changed < saved && endAfter(checkEngineFolder, saved) < saved && stillClosing(checkEngineFolder, saved)) {
+                return Result.NOTHING; // that game is still closing: settled later, see settleLate
+            }
             forgetChange(checkEngineFolder);
             if (changed >= saved) { // Check Engine changed the modpack after this title screen: not what worked
                 clear(pending);
@@ -167,22 +197,94 @@ public final class GoodLaunch {
                 clear(pending);
                 return Result.CRASHED;
             }
-            long end = sessionEnd(checkEngineFolder);
+            long end = endAfter(checkEngineFolder, saved);
             if (end < saved) { // no normal close after the title screen: killed, so not known to have worked
                 Files.move(snapshot, checkEngineFolder.resolve(UNFINISHED), StandardCopyOption.REPLACE_EXISTING);
                 clear(pending);
                 return Result.UNFINISHED;
             }
+            LaunchRecord.Launch launch = LaunchRecord.previous(checkEngineFolder);
+            // from the first moment of that launch: mods write their configs long before the title screen
+            ConfigCheckpoint.countRewrites(gameDir, checkEngineFolder,
+                    launch != null && launch.started() > 0 && launch.started() <= saved ? launch.started() : saved, end);
             ConfigCheckpoint.promote(pending, checkEngineFolder);
             // what mods and the player changed in game while it worked counts too
             ConfigCheckpoint.refresh(gameDir, checkEngineFolder, saved, end);
             KeptJars.promote(pending, checkEngineFolder);
             Files.move(snapshot, checkEngineFolder.resolve(PackSnapshot.FILE), StandardCopyOption.REPLACE_EXISTING);
+            WorldsSince.goodEnded(checkEngineFolder, end);
             clear(pending);
             return Result.WORKED;
         } catch (IOException | RuntimeException e) {
             return Result.NOTHING; // tried again next start
         }
+    }
+
+    /** One exit note: when that game began and when it closed. */
+    private record ExitNote(long started, long end) {}
+
+    private static java.util.List<ExitNote> exitNotes(Path checkEngineFolder) {
+        java.util.List<ExitNote> out = new java.util.ArrayList<>();
+        try {
+            for (String line : Files.readAllLines(checkEngineFolder.resolve(EXIT_NOTES))) {
+                String[] p = line.strip().split("\\|");
+                try {
+                    out.add(new ExitNote(Long.parseLong(p[0]), Long.parseLong(p[1])));
+                } catch (RuntimeException ignored) {
+                    // a line that can't be read is left out
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // none yet, or from before 0.30
+        }
+        return out;
+    }
+
+    static void noteExit(Path checkEngineFolder, long started, long end) throws IOException {
+        if (started <= 0) return;
+        java.util.List<ExitNote> all = exitNotes(checkEngineFolder);
+        all.add(new ExitNote(started, end));
+        StringBuilder sb = new StringBuilder();
+        for (ExitNote n : all.subList(Math.max(0, all.size() - NOTES_KEPT), all.size())) {
+            sb.append(n.started()).append('|').append(n.end()).append('\n');
+        }
+        Files.writeString(checkEngineFolder.resolve(EXIT_NOTES), sb.toString());
+    }
+
+    /** When the game that began at {@code started} closed, by a note that says it is that game's; else -1. */
+    static long ownEnd(Path checkEngineFolder, long started) {
+        long end = -1;
+        for (ExitNote n : exitNotes(checkEngineFolder)) if (n.started() == started) end = n.end();
+        return end;
+    }
+
+    /** The plain exit time when no note says whose it is (written by an older version), else -1. */
+    private static long unownedEnd(Path checkEngineFolder) {
+        long end = sessionEnd(checkEngineFolder);
+        return exitNotes(checkEngineFolder).stream().anyMatch(n -> n.end() == end) ? -1 : end;
+    }
+
+    /** When the game that began at {@code started} closed, or -1 when it left no exit note. */
+    static long endOf(Path checkEngineFolder, long started) {
+        long own = ownEnd(checkEngineFolder, started);
+        if (own >= 0) return own;
+        long end = unownedEnd(checkEngineFolder);
+        return end >= started ? end : -1;
+    }
+
+    /** When the game whose title screen saved at {@code saved} closed, or an earlier time (or -1) when that isn't known. */
+    private static long endAfter(Path checkEngineFolder, long saved) {
+        ExitNote its = null;
+        for (ExitNote n : exitNotes(checkEngineFolder)) {
+            if (n.started() <= saved && (its == null || n.started() > its.started())) its = n;
+        }
+        return Math.max(its == null ? -1 : its.end(), unownedEnd(checkEngineFolder));
+    }
+
+    /** Whether the game whose title screen saved at {@code saved} is an earlier one that is still there. */
+    private static boolean stillClosing(Path checkEngineFolder, long saved) {
+        LaunchRecord.Launch before = LaunchRecord.previous(checkEngineFolder);
+        return before != null && before.started() <= saved && RunningGame.stillThere(checkEngineFolder, before.started());
     }
 
     static long sessionEnd(Path checkEngineFolder) {

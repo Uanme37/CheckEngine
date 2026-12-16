@@ -78,6 +78,16 @@ public final class LaunchRecord {
         return begin(checkEngineFolder, started);
     }
 
+    /** When this game began, or -1 when no part of Check Engine has written it down yet. */
+    static long thisGame() {
+        try {
+            String set = System.getProperty(PROPERTY);
+            return set == null ? -1 : Long.parseLong(set.strip());
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
     /** As {@link #begin(Path)} for a launch that began at {@code started}. */
     public static long begin(Path checkEngineFolder, long started) {
         try {
@@ -91,7 +101,7 @@ public final class LaunchRecord {
                 p.setProperty("previous_now", old.getProperty("now", old.getProperty("step", LOADING)));
                 // what that launch left behind, kept here because this launch overwrites both files (0.28)
                 long was = Long.parseLong(current.strip());
-                long ended = GoodLaunch.sessionEnd(checkEngineFolder);
+                long ended = GoodLaunch.endOf(checkEngineFolder, was);
                 if (ended >= was) p.setProperty("previous_ended", Long.toString(ended));
                 AliveStamp.Stamp stamp = AliveStamp.read(checkEngineFolder);
                 if (stamp != null && stamp.launchStarted() == was) {
@@ -143,10 +153,23 @@ public final class LaunchRecord {
 
     /**
      * When the launch before this one closed by itself (its exit note: Quit, the X button, Alt+F4, and a crash that
-     * wrote a report too), or -1 when it left none: it was stopped from outside, or it died.
+     * wrote a report too), or -1 when it left none: it was stopped from outside, or it died. Looked up again every
+     * time: a game that closes slowly writes its note after this start is on record (0.30).
      */
     public static long previousEnded(Path checkEngineFolder) {
-        return previousTime(checkEngineFolder, "previous_ended");
+        long known = previousTime(checkEngineFolder, "previous_ended");
+        Launch before = known >= 0 ? null : previous(checkEngineFolder);
+        if (before == null) return known;
+        Launch now = current(checkEngineFolder);
+        // while this very game runs, a note that doesn't say whose it is can only be from the one before
+        return now != null && now.started() == thisGame() ? GoodLaunch.endOf(checkEngineFolder, before.started())
+                : GoodLaunch.ownEnd(checkEngineFolder, before.started());
+    }
+
+    /** Whether the launch before this one is still running or closing: too early to say how it ended (0.30). */
+    public static boolean previousStillThere(Path checkEngineFolder) {
+        Launch before = previous(checkEngineFolder);
+        return before != null && RunningGame.stillThere(checkEngineFolder, before.started());
     }
 
     /** The last "still alive" stamp of the launch before this one, or -1 when it wrote none (under 60 s, or 0.27). */
@@ -162,6 +185,28 @@ public final class LaunchRecord {
     /** How many checks in a row its main thread had missed at the last stamp; -1 when it was never asked. */
     public static long previousMissed(Path checkEngineFolder) {
         return previousTime(checkEngineFolder, "previous_missed");
+    }
+
+    /** When the game was running: this launch and the one before it, as far as that is known. */
+    record Ran(long from, long until, long previousFrom, long previousUntil) {
+        boolean during(long millis) {
+            return from > 0 && millis >= from && millis <= until
+                    || previousFrom > 0 && millis >= previousFrom && millis <= previousUntil;
+        }
+    }
+
+    /** A launch that left no exit note ran at least until its last sign of life. */
+    static Ran ran(Path checkEngineFolder) {
+        Launch now = current(checkEngineFolder), before = previous(checkEngineFolder);
+        long from = now == null ? -1 : now.started(), until = -1;
+        if (now != null) {
+            AliveStamp.Stamp stamp = AliveStamp.read(checkEngineFolder);
+            boolean thisGame = Long.toString(from).equals(System.getProperty(PROPERTY));
+            until = thisGame ? Long.MAX_VALUE : Math.max(GoodLaunch.endOf(checkEngineFolder, from),
+                    stamp != null && stamp.launchStarted() == from ? stamp.at() : -1);
+        }
+        return new Ran(from, until, before == null ? -1 : before.started(),
+                Math.max(previousEnded(checkEngineFolder), previousAlive(checkEngineFolder)));
     }
 
     private static long previousTime(Path checkEngineFolder, String key) {

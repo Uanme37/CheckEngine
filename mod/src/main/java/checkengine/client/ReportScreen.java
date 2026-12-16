@@ -37,6 +37,8 @@ final class ReportScreen {
         }
         ReportSections.Parsed report = ReportSections.parse(text);
         List<Block> body = new ArrayList<>();
+        // names for reading only: the text file keeps the IDs, which is what a modpack maker searches for
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(BootCheck.ready());
         boolean problems = false;
         boolean warnings = false;
         for (ReportSections.Block b : report.blocks()) {
@@ -47,13 +49,13 @@ final class ReportScreen {
                 case "ERROR" -> Card.LampKind.CRASHED;
                 case "WARNING" -> Card.LampKind.WARNING;
                 default -> Card.LampKind.OFF;
-            }, b.title(), Kit.TEXT));
+            }, names.title(b.title()), Kit.TEXT));
             for (ReportSections.Entry e : b.lines()) {
                 body.add(switch (e.kind()) {
                     case ITEM -> new Card.Para("- " + e.text(), Kit.TEXT);
                     case MORE -> new Card.Para("   " + e.text(), Kit.MUTED);
                     case HEADING -> new Card.Para(e.text(), Kit.TEXT);
-                    case FIX -> new Card.Para(tr("checkengine.report.fix", e.text()), Kit.TEXT);
+                    case FIX -> new Card.Para(tr("checkengine.report.fix", names.with(b.title(), e.text())), Kit.TEXT);
                     case TEXT -> new Card.Para(e.text(), Kit.MUTED);
                 });
             }

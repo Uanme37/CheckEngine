@@ -68,7 +68,7 @@ public final class JoinFix {
         byMod.forEach((id, f) -> {
             if (id.isEmpty() || List.of("minecraft", "neoforge", "forge", "fml", "c").contains(id)) return;
             Path jar = jars.get(id);
-            String name = names.getOrDefault(id, f.modName() != null && !f.modName().isBlank() ? f.modName() : id);
+            String name = names.getOrDefault(id, f.modName() != null && !f.modName().isBlank() ? f.modName() : ModNames.NONE.shown(id));
             String serverVersion = f.serverVersion() == null || f.serverVersion().isBlank() ? null : f.serverVersion();
             Kind kind = f.kind() == Kind.MISSING_ON_PLAYER && jar != null ? Kind.DIFFERENT : f.kind();
             if (kind == Kind.MISSING_ON_SERVER) {

@@ -1,0 +1,167 @@
+package checkengine.core.scan;
+
+import checkengine.core.crash.CrashDoctor;
+import checkengine.core.crash.NoReportStop;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
+
+/**
+ * How each start ended, one short line per launch in checkengine/start-log.txt (the last {@link #KEEP}). Written once,
+ * at the next start, when it is known. Two things read it: how many starts in a row failed (Safe Start), and the
+ * lamps of the last starts in Modpack Health, where a launch that crashed is a red X.
+ */
+public final class StartLog {
+    static final String FILE = "start-log.txt";
+    static final int KEEP = 30;
+    /** This many failed starts in a row and Go back is offered, whatever changed in between. */
+    public static final int OFFER_AFTER = 2;
+
+    /** How one launch ended. */
+    public enum End {
+        /** Got in and left no crash behind. */
+        WORKED,
+        /** Crashed, or a mod failed to load, before the title screen. */
+        FAILED,
+        /** Stopped before the title screen with nothing that says why: it can have been closed from outside. */
+        STOPPED,
+        /** Got in and crashed later. */
+        CRASHED,
+        /** Closed by itself before the title screen: Quit in the window, or the loading window's X. */
+        CLOSED
+    }
+
+    /** One launch: when it began and how it ended. */
+    public record Entry(long started, End end) {
+        /** It never got in, and nobody closed it the normal way. */
+        boolean failedStart() {
+            return end == End.FAILED || end == End.STOPPED;
+        }
+    }
+
+    /** What one lamp of the launch row says. */
+    public enum Lamp { WORKED, SLOWER, CRASHED }
+
+    private StartLog() {}
+
+    /**
+     * Writes down how the launch before this one ended. Call once this launch is on record
+     * ({@link LaunchRecord#begin}); a second call changes nothing.
+     */
+    public static void settle(Path gameDir, Path checkEngineFolder) {
+        try {
+            LaunchRecord.Launch previous = LaunchRecord.previous(checkEngineFolder);
+            if (previous == null || previous.started() <= 0) return;
+            List<Entry> all = load(checkEngineFolder);
+            if (all.stream().anyMatch(e -> e.started() == previous.started())) return;
+            all.add(new Entry(previous.started(), ended(gameDir, checkEngineFolder, previous)));
+            StringBuilder sb = new StringBuilder();
+            for (Entry e : all.subList(Math.max(0, all.size() - KEEP), all.size())) {
+                sb.append(e.started()).append('|').append(e.end()).append('\n');
+            }
+            Files.createDirectories(checkEngineFolder);
+            Files.writeString(checkEngineFolder.resolve(FILE), sb.toString(), StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException ignored) {
+            // never the reason a game doesn't start: this launch is just not counted
+        }
+    }
+
+    private static End ended(Path gameDir, Path checkEngineFolder, LaunchRecord.Launch launch) throws IOException {
+        boolean crash = false;
+        for (Path f : CrashDoctor.crashFiles(gameDir)) {
+            if (Files.getLastModifiedTime(f).toMillis() >= launch.started()) crash = true;
+        }
+        if (launch.gotIn()) return crash ? End.CRASHED : End.WORKED;
+        if (crash) return End.FAILED;
+        // a mod that failed to load ends the game with an exit note and no report: its log says so
+        if (NoReportStop.lastLaunch(gameDir, checkEngineFolder) != null) return End.FAILED;
+        return LaunchRecord.previousStillThere(checkEngineFolder) // still closing: not a stop
+                || LaunchRecord.previousEnded(checkEngineFolder) >= launch.started() ? End.CLOSED : End.STOPPED;
+    }
+
+    /** The launches on record, oldest first. */
+    public static List<Entry> load(Path checkEngineFolder) {
+        List<Entry> out = new ArrayList<>();
+        try {
+            for (String line : Files.readAllLines(checkEngineFolder.resolve(FILE), StandardCharsets.UTF_8)) {
+                String[] p = line.strip().split("\\|");
+                try {
+                    out.add(new Entry(Long.parseLong(p[0]), End.valueOf(p[1])));
+                } catch (RuntimeException ignored) {
+                    // a line that can't be read is left out
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // none on record
+        }
+        return out;
+    }
+
+    /**
+     * The failed starts since the last one that got in, oldest first. A launch closed before the title screen is
+     * neither: it doesn't count and doesn't start the count over.
+     */
+    public static List<Entry> failedInARow(Path checkEngineFolder) {
+        List<Entry> out = new ArrayList<>();
+        for (Entry e : load(checkEngineFolder)) {
+            if (e.end() == End.WORKED || e.end() == End.CRASHED) out.clear();
+            else if (e.failedStart()) out.add(e);
+        }
+        return out;
+    }
+
+    /** "2026-12-10T20:41" */
+    public static String when(Entry e) {
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(e.started()), ZoneId.systemDefault()).withSecond(0).withNano(0).toString();
+    }
+
+    /**
+     * The last {@code max} starts as lamps, oldest first: the launches of the start-time history, and the ones that
+     * crashed. A launch that got in and crashed later is in both, and is one red lamp. A stop nobody can explain is
+     * not a crash and gets no lamp: it has its own row.
+     */
+    public static List<Lamp> lamps(Path checkEngineFolder, List<LaunchHistory.Launch> history, int max) {
+        long usual = LaunchHistory.usual(history);
+        TreeMap<Long, Lamp> byTime = new TreeMap<>();
+        for (int i = 0; i < history.size(); i++) {
+            long at = millis(history.get(i).when());
+            if (at < 0) at = i; // an old entry without a readable time keeps its place in front
+            while (byTime.containsKey(at)) at++;
+            byTime.put(at, LaunchHistory.clearlySlower(history.get(i).ms(), usual) ? Lamp.SLOWER : Lamp.WORKED);
+        }
+        LaunchRecord.Launch current = LaunchRecord.current(checkEngineFolder);
+        List<Entry> log = load(checkEngineFolder);
+        TreeMap<Long, Lamp> failed = new TreeMap<>();
+        for (int i = 0; i < log.size(); i++) {
+            Entry e = log.get(i);
+            if (e.end() == End.FAILED) failed.put(e.started(), Lamp.CRASHED);
+            if (e.end() != End.CRASHED) continue;
+            // its own lamp is the first one after it began and before the next launch began; the history only has minutes
+            long next = i + 1 < log.size() ? log.get(i + 1).started() : current == null ? Long.MAX_VALUE : current.started();
+            Long own = byTime.ceilingKey(e.started() - e.started() % 60_000);
+            if (own != null && own <= next) byTime.put(own, Lamp.CRASHED);
+            else failed.put(e.started(), Lamp.CRASHED);
+        }
+        failed.forEach((at, lamp) -> {
+            while (byTime.containsKey(at)) at++;
+            byTime.put(at, lamp);
+        });
+        List<Lamp> all = new ArrayList<>(byTime.values());
+        return all.subList(Math.max(0, all.size() - max), all.size());
+    }
+
+    private static long millis(String when) {
+        try {
+            return LocalDateTime.parse(when).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+}

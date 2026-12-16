@@ -229,7 +229,7 @@ final class StripMineScreens {
         String rounds = s.round() == 1 ? tr("checkengine.find.result.rounds.one") : tr("checkengine.find.result.rounds.many", s.round());
         if (found != null && s.configs()) {
             body.add(new Card.Lamp(Card.LampKind.WORKED, found, Kit.TEXT, "\n" + (s.crash().isEmpty()
-                    ? tr("checkengine.find.result.config.nocrash") : tr("checkengine.find.result.crash", s.crash())), Kit.MUTED,
+                    ? tr("checkengine.find.result.config.nocrash") : tr("checkengine.find.result.crash", StripMine.crashWithNames(s.crash(), mods()))), Kit.MUTED,
                     "\n" + rounds + " " + tr("checkengine.find.result.configs_back"), Kit.MUTED));
             part(body, tr("checkengine.crash.tab.fix"), tr("checkengine.find.fix.config"), tr("checkengine.find.fix.config.or"));
             left.add(button("fix", "checkengine.find.fix.config.button"));

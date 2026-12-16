@@ -360,11 +360,23 @@ public final class Card {
      * A card too tall to start there moves up just enough to fit.
      */
     public static Laid layout(Canvas c, int screenWidth, int screenHeight, Spec spec, int scroll, int keepTop) {
+        return layout(c, screenWidth, screenHeight, spec, scroll, keepTop, false);
+    }
+
+    /**
+     * The same card at its full height however little is on it, for the window before loading (0.30): every page is
+     * one size and the buttons stay in the same place. Longer pages scroll as always.
+     */
+    public static Laid layoutFull(Canvas c, int screenWidth, int screenHeight, Spec spec, int scroll) {
+        return layout(c, screenWidth, screenHeight, spec, scroll, -1, true);
+    }
+
+    private static Laid layout(Canvas c, int screenWidth, int screenHeight, Spec spec, int scroll, int keepTop, boolean full) {
         Canvas m = Canvas.measuring(c);
         int top = top(spec), width = Kit.cardWidth(screenWidth) - 2 * Kit.MARGIN;
         List<Block> blocks = spec.tabs().get(spec.open()).body();
         int content = blocks(m, blocks, 0, 0, width, null, null, null) + 6;
-        Rect card = Kit.cardFor(screenWidth, screenHeight, top, content);
+        Rect card = Kit.cardFor(screenWidth, screenHeight, top, full ? screenHeight : content);
         if (keepTop >= 0) {
             card = new Rect(card.x(), Math.max(4, Math.min(keepTop, screenHeight - 4 - card.h())), card.w(), card.h());
         }

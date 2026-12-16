@@ -99,7 +99,7 @@ public final class JoinMismatch {
     }
 
     private static Finding explain(String id, Failure f, PlayerMod mine) {
-        String name = mine != null ? mine.name() : f.modName() != null && !f.modName().isBlank() ? f.modName() : id;
+        String name = mine != null ? mine.name() : f.modName() != null && !f.modName().isBlank() ? f.modName() : ModNames.NONE.shown(id);
         String serverHas = f.serverVersion() == null || f.serverVersion().isBlank() ? null : f.serverVersion();
         // The server has a channel we don't, but we do have the mod: it's a newer or older copy.
         Kind kind = f.kind() == Kind.MISSING_ON_PLAYER && mine != null ? Kind.DIFFERENT : f.kind();

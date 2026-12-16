@@ -48,10 +48,17 @@ final class PageCard {
     private static Card.Lamp withLines(Card.Lamp lamp, List<Line> lines) {
         List<Object> parts = new ArrayList<>(List.of(lamp.parts()));
         for (Line l : lines) {
-            parts.add("\n" + l.text());
-            parts.add(l.style() == Page.Style.DIM ? Kit.MUTED : Kit.TEXT);
+            Object[] own = parts(l, l.style() == Page.Style.DIM ? Kit.MUTED : Kit.TEXT);
+            own[0] = "\n" + own[0];
+            parts.addAll(List.of(own));
         }
         return new Card.Lamp(lamp.lamp(), parts.toArray());
+    }
+
+    /** A line's words in colour {@code c}; a "• " line about a mod gets the mod's name in its own colour (0.30). */
+    private static Object[] parts(Line l, int c) {
+        return l.text().startsWith("• ") ? checkengine.core.ui.ModLine.parts("• ", l.text().substring(2), c, Kit.NAME)
+                : new Object[] {l.text(), c};
     }
 
     /** A page with the "?" at the top right. */
@@ -96,7 +103,7 @@ final class PageCard {
                             : page.tone() == Tone.GREEN ? Card.LampKind.WORKED : Card.LampKind.WARNING, l.text(), c), rest));
                     break;
                 } else {
-                    body.add(new Card.Para(l.text(), c));
+                    body.add(new Card.Para(parts(l, c)));
                 }
             }
             first = false;

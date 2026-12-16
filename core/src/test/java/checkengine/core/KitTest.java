@@ -60,10 +60,10 @@ class KitTest {
             new TabLabel("Go back"), new TabLabel("Warnings", "1"), new TabLabel("Last crash"));
 
     @Test
-    void exactlyTheSixteenColours() {
-        assertEquals(16, new HashSet<>(Kit.PALETTE).size());
+    void exactlyTheSeventeenColours() {
+        assertEquals(17, new HashSet<>(Kit.PALETTE).size());
         assertEquals(List.of(0x0B0D12, 0x171A22, 0x2B303B, 0x3E4553, 0x5E6777, 0xA9AFBC, 0xF2F0E8, 0x4FD06A, 0x1F7A3A,
-                0xF2B233, 0x9A5F12, 0xE8503F, 0x8E211C, 0xC4733D, 0xDCCFA8, 0x9C8B63), Kit.PALETTE);
+                0xF2B233, 0x9A5F12, 0xE8503F, 0x8E211C, 0xC4733D, 0xDCCFA8, 0x9C8B63, 0x3B82F6), Kit.PALETTE);
     }
 
     @Test

@@ -36,7 +36,8 @@ public final class CrashDoctorScreen extends CardScreen {
 
     /** What the screen needs to know about the crash, worked out once when it opens. */
     private record View(ModNames names, Finding main, Finding shown, boolean slim, boolean find, Path world,
-                        boolean rescuable, GoBack.Plan plan, boolean gone) {
+                        boolean rescuable, GoBack.Plan plan, boolean gone,
+                        checkengine.core.crash.BrokenConfig.Found broken, boolean firstTime) {
         boolean canGoBack() {
             return plan != null && !plan.isEmpty();
         }
@@ -60,6 +61,8 @@ public final class CrashDoctorScreen extends CardScreen {
         on("goback", () -> Minecraft.getInstance().setScreen(goBack(self[0], v.plan(), changeOf(crash) != null)));
         on("changes", () -> Minecraft.getInstance().setScreen(v.canGoBack() ? goBack(self[0], v.plan(), changeOf(crash) != null) : changed(self[0], crash)));
         on("find", () -> Minecraft.getInstance().setScreen(StripMineScreens.confirmStart(self[0], crash)));
+        on("rename", () -> Minecraft.getInstance().setScreen(DatapackFailScreen.rename(v.broken(), next.get())));
+        on("copyback", () -> Minecraft.getInstance().setScreen(DatapackFailScreen.putBack(v.broken(), next.get())));
         on("rescue", () -> Minecraft.getInstance().setScreen(rescue(self[0], next, crash, v.world())));
         on("copy", () -> copyForHelp(self[0], crash));
         on("report", () -> Util.getPlatform().openFile(crash.file().toFile()));
@@ -85,7 +88,11 @@ public final class CrashDoctorScreen extends CardScreen {
         boolean rescuable = checkengine.core.crash.WorldRescue.fits(main) && world != null;
         // Worked out in the background since the game started (it reads every jar); null if it isn't ready.
         GoBack.Plan plan = crash.beforeInstall() || debug ? null : checkengine.core.strip.GoBackPlans.now();
-        return new View(names, main, crash.main(names), slim, find, world, rescuable, plan, crash.headlineGone(BootCheck.ready()));
+        return new View(names, main, crash.main(names), slim, find, world, rescuable, plan, crash.headlineGone(BootCheck.ready()),
+                // the crash names one settings file that couldn't be read (0.30)
+                checkengine.core.crash.BrokenConfig.find(FMLPaths.GAMEDIR.get(), crash.file()),
+                checkengine.core.crash.FirstTime.take(FMLPaths.GAMEDIR.get().resolve("checkengine"),
+                        !crash.earlier() && !crash.beforeInstall()));
     }
 
     // ---- the screen ----
@@ -99,13 +106,18 @@ public final class CrashDoctorScreen extends CardScreen {
                 new Card.Tab(new Kit.TabLabel(tr("checkengine.crash.tab.lines")), lines(crash, v, dropped != null)));
         // The bar: the fix buttons, the one to try first on the left and in copper.
         List<Card.Button> left = new ArrayList<>();
+        // the kept copy first: a rename alone loses the player's settings
+        boolean kept = v.broken() != null && DatapackFailScreen.keptDate(v.broken()) != null;
+        if (kept) left.add(new Card.Button("copyback", tr("checkengine.config.copy")));
+        if (v.broken() != null) left.add(new Card.Button("rename", tr("checkengine.config.rename")));
         if (v.rescuable()) left.add(new Card.Button("rescue", tr("checkengine.crash.rescue")));
         if (v.canGoBack()) left.add(new Card.Button("goback", tr("checkengine.crash.go_back")));
         boolean notSure = crash.confidence() == CrashTranslator.Confidence.NOT_SURE;
-        if (v.find()) left.add(new Card.Button("find", tr("checkengine.crash.find")));
+        // with a kept copy the cause and its fix are known, and five fix buttons don't fit the bar: no search for a bad mod here
+        if (v.find() && !kept) left.add(new Card.Button("find", tr("checkengine.crash.find")));
         // Copper only for a recommended action: Rescue world or Go back when there is one; Find the Bad Mod only when
         // Check Engine has no answer of its own.
-        boolean recommended = v.rescuable() || v.canGoBack() || (v.find() && notSure);
+        boolean recommended = v.broken() != null || v.rescuable() || v.canGoBack() || (v.find() && notSure);
         List<Card.Button> right = new ArrayList<>();
         if (!v.slim()) right.add(new Card.Button("copy", tr("checkengine.crash.copy")));
         right.add(new Card.Button("close", tr("checkengine.screen.continue")));
@@ -125,6 +137,12 @@ public final class CrashDoctorScreen extends CardScreen {
         String fix = v.gone() && name != null ? tr(crash.sure() ? "checkengine.crash.fix.removed" : "checkengine.crash.fix.removed_maybe", name)
                 : shown.fix() == null ? null : itNotName(words.apply(v.rescuable() ? shown.fix()
                 : checkengine.core.crash.WorldRescue.fixWithoutRescue(shown.fix())), name, head);
+        // no list of changes on this page: no sentence that points at it
+        if (crash.beforeInstall() || crash.changes() == null || crash.changes().isEmpty()) fix = CrashTranslator.withoutChanges(fix);
+        if (v.firstTime()) {
+            out.add(new Card.Para(tr("checkengine.crash.first_time"), Kit.TEXT));
+            out.add(new Card.Gap(5));
+        }
         // "Likely: Demo Machines", the same line the window before loading draws
         out.add(checkengine.core.ui.Answer.lamp(crash.confidence(), tr(checkengine.core.ui.Answer.key(crash.confidence())), name));
         out.add(new Card.Gap(6));
@@ -138,6 +156,12 @@ public final class CrashDoctorScreen extends CardScreen {
             // the first line names the mod only; the answer's own sentence comes under it
             out.add(new Card.Para(checkengine.core.ui.Answer.sentence(shown.title(), name), Kit.TEXT));
             out.add(new Card.Gap(1));
+            if (v.broken() != null) {
+                out.add(new Card.Para(tr("checkengine.config.rename.file", v.broken().path()), Kit.TEXT));
+                DatapackFailScreen.kept(out, v.broken());
+                DatapackFailScreen.dovetail(out, v.broken());
+                out.add(new Card.Gap(1));
+            }
             // The blamed mod is among the changes: say so, and lead the fix with the button that undoes it.
             Changes.Change change = changeOf(crash);
             boolean goBack = change != null && v.canGoBack();
@@ -184,7 +208,7 @@ public final class CrashDoctorScreen extends CardScreen {
             out.add(new Card.Gap(5));
             out.add(new Card.Lamp(Card.LampKind.OFF, tr("checkengine.confidence.maybe") + ": ", Kit.MUTED,
                     v.names().text(s.id(), List.of(s.id()), false), Kit.TEXT,
-                    s.reason() == null ? "" : ", " + s.reason() + ".", Kit.MUTED));
+                    s.reason() == null ? "" : ", " + crash.reason(s, v.names()) + ".", Kit.MUTED));
         }
         if (v.slim()) {
             out.add(new Card.Gap(5));
@@ -407,10 +431,20 @@ public final class CrashDoctorScreen extends CardScreen {
             body.add(new Card.Divider());
             body.add(new Card.Gap(4));
         }
+        // worlds opened since it last worked hold blocks of the mods that would go: said first, and loudly (0.30)
+        List<String> worlds = plan.hasMods() ? checkengine.core.scan.WorldsSince.lastGood(game, BootCheck.outputFolder()) : List.of();
+        if (!worlds.isEmpty()) {
+            body.add(new Card.Lamp(Card.LampKind.CRASHED, checkengine.core.intercept.LaunchIntercept.worldsPlayed(worlds), Kit.RED,
+                    "\n" + checkengine.core.text.Lang.get("window.goback.worlds.why") + "\n"
+                            + checkengine.core.text.Lang.get("window.goback.worlds.copy"), Kit.TEXT));
+            body.add(new Card.Gap(5));
+            body.add(new Card.Divider());
+            body.add(new Card.Gap(4));
+        }
         body.add(new Card.Heading(tr("checkengine.goback.what_changes")));
         body.add(new Card.Para(plan.summary() + ".", Kit.TEXT));
         List<String> changes = plan.lines().stream().filter(l -> !l.contains("can't put it back")).toList();
-        for (String l : changes.stream().limit(10).toList()) body.add(new Card.Para("- " + l, Kit.MUTED));
+        for (String l : changes.stream().limit(10).toList()) body.add(new Card.Para(checkengine.core.ui.ModLine.parts("- ", l, Kit.MUTED, Kit.NAME)));
         if (changes.size() > 10) body.add(new Card.Para(tr("checkengine.goback.more", changes.size() - 10), Kit.MUTED));
         if (!plan.notKept().isEmpty() || plan.note() != null) {
             body.add(new Card.Gap(5));

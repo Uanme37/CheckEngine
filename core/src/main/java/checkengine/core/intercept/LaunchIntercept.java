@@ -34,6 +34,8 @@ public final class LaunchIntercept {
         MAY_FAIL,
         /** The last launch stopped while loading and left no crash report; its log names the mod that failed to load. */
         STOPPED,
+        /** The last starts all failed and nothing above explains it: Go back is offered (0.30). */
+        SAFE_START,
         /** Find the Bad Mod (or Config) finished: here's the one behind the crash. */
         FOUND,
         /** The search finished with a few that need each other, or a list to try. */
@@ -70,9 +72,14 @@ public final class LaunchIntercept {
      * @param choice       both mods and configs changed: offer "Mods only" next to "Mods and configs"
      * @param configsFirst the pack maker's default (go_back_configs): "Mods and configs" first, else "Mods only"
      * @param run          does it (true = with the configs); throws when it couldn't
+     * @param worlds       worlds saved since the modpack last worked: Go back warns about them, or empty
      */
     public record GoBackOffer(String lastWorked, boolean choice, boolean configsFirst,
-                              java.util.function.Consumer<Boolean> run) {}
+                              java.util.function.Consumer<Boolean> run, List<String> worlds) {
+        public GoBackOffer(String lastWorked, boolean choice, boolean configsFirst, java.util.function.Consumer<Boolean> run) {
+            this(lastWorked, choice, configsFirst, run, List.of());
+        }
+    }
 
     public record Message(Level level, List<String> problems, List<String> details, List<String> changed,
                           List<String> fixes, Path report, Runnable stripMine, int stripMineMods,
@@ -142,6 +149,7 @@ public final class LaunchIntercept {
             if (level == Level.NARROWED) return t("result.stuck.title");
             if (level == Level.FOUND) return stripMineConfigs ? t("result.config.title") : t("result.mod.title");
             if (level == Level.STOPPED) return t("headline.stopped_loading");
+            if (level == Level.SAFE_START) return t("headline.safe_start");
             return level == Level.WILL_FAIL ? t("headline.will_fail") : t("headline.likely_fail_again");
         }
 
@@ -161,6 +169,17 @@ public final class LaunchIntercept {
     }
 
     private LaunchIntercept() {}
+
+    /**
+     * A "Quit and fix it" with a second way beside it (0.30: put the kept copy back, or only rename the broken file).
+     * Running it does the first; the window adds a row for the second.
+     */
+    public record QuitFixes(Runnable first, String secondLabel, Runnable second) implements Runnable {
+        @Override
+        public void run() {
+            first.run();
+        }
+    }
 
     /** The loader is going to refuse the pack: what's wrong, biggest problem first. */
     public static Message willFail(List<RootProblem> roots, Changes changes, Path report) {
@@ -232,6 +251,17 @@ public final class LaunchIntercept {
     }
 
     /**
+     * "Likely: Demo Tooltips also changes the same code." The other side of a clash, read from the jars (0.30). One
+     * line for all of them: none is picked, and none is called the cause. Null when there is none.
+     */
+    public static String alsoText(List<String> also) {
+        if (also == null || also.isEmpty()) return null;
+        String text = also.size() == 1 ? t("stop.also.one", also.get(0))
+                : t("stop.also.many", String.join(", ", also));
+        return new CrashAnswer(checkengine.core.crash.CrashTranslator.Confidence.LIKELY, text).line();
+    }
+
+    /**
      * The last launch stopped while loading with no crash report, no exit note and no fatal line in its log (0.28).
      * Nothing is known but that, so nothing is blamed and no search is offered: what changed since the last start
      * that worked is listed as a fact. Never "it froze first": loading keeps the game busy on purpose.
@@ -240,6 +270,12 @@ public final class LaunchIntercept {
         List<String> details = new ArrayList<>(suddenLines(stop));
         Message m = new Message(Level.STOPPED, List.of(suddenText(stop)), details, changedLines(changes), List.of(), null);
         return changes == null || m.changed().isEmpty() ? m : m.withChangedSince(checkengine.core.ui.UiText.date(changes.since()));
+    }
+
+    /** "My World was played after the modpack last worked." For the warning on both Go back pages. */
+    public static String worldsPlayed(List<String> worlds) {
+        return worlds.size() == 1 ? t("goback.worlds.one", worlds.get(0))
+                : t("goback.worlds.many", worlds.get(0), worlds.size() - 1);
     }
 
     /** "Maybe: it froze first". Never a stronger word than Maybe. */
@@ -329,6 +365,13 @@ public final class LaunchIntercept {
         boolean search = checkengine.core.scan.Modules.load(gameDir).on(checkengine.core.scan.Modules.Part.MISFIRE);
         Path report = checkEngineFolder.resolve(STOP_FILE);
         Message m = stoppedLoading(mod, other, launch.started(), changedSince(lastGood, now, mods), report, search);
+        String also = other != null ? null : alsoText(checkengine.core.crash.NoReportStop.alsoChanging(mods, now, stop.line()));
+        if (also != null) {
+            List<String> details = new ArrayList<>(m.details());
+            details.add(0, also);
+            m = new Message(m.level(), m.problems(), details, m.changed(), m.fixes(), m.report()).withAnswer(m.answer())
+                    .withChangedSince(m.changedSince());
+        }
         try {
             Files.writeString(report, m.toText() + "\n\nFrom the log of that launch (" + stop.log().getFileName() + "):\n"
                     + stop.line() + "\n", StandardCharsets.UTF_8);
@@ -447,7 +490,7 @@ public final class LaunchIntercept {
     private static Message configResult(StripMine.State done, Path report, Path modsFolder) {
         String found = done.found();
         List<String> details = new ArrayList<>();
-        if (!done.crash().isEmpty()) details.add(t("result.crash", done.crash()));
+        if (!done.crash().isEmpty()) details.add(t("result.crash", StripMine.crashWithNames(done.crash(), modsFolder)));
         details.add((done.round() == 1 ? t("result.rounds.one") : t("result.rounds.many", done.round())) + " " + t("result.configs_back"));
         if (found == null) {
             return new Message(Level.NARROWED, done.suspects().stream().limit(10).map(f -> t("result.one_of", f)).toList(),
@@ -512,6 +555,65 @@ public final class LaunchIntercept {
                 // shown on the title screen instead
             }
         }
+        // how the launch before this one ended (0.30): a search's own launches never get here
+        checkengine.core.scan.StartLog.settle(gameDir, checkEngineFolder);
+        // a sudden stop gets its history row here, also when the mods changed since or this start fails too
+        checkengine.core.crash.StoppedSuddenly.lastLaunch(gameDir, checkEngineFolder);
+        Message repeat = repeat(gameDir, checkEngineFolder, now);
+        return repeat != null ? repeat : safeStart(gameDir, checkEngineFolder, now);
+    }
+
+    /**
+     * Safe Start (0.30): the last {@link checkengine.core.scan.StartLog#OFFER_AFTER} starts or more failed before the
+     * title screen, and no other answer is there (the mods changed in between, or it was a crash that usually doesn't
+     * come twice). Offers Go back and names nobody. Null when nothing changed since it last worked: nothing to go back to.
+     */
+    static Message safeStart(Path gameDir, Path checkEngineFolder, PackSnapshot now) {
+        try {
+            List<checkengine.core.scan.StartLog.Entry> failed = checkengine.core.scan.StartLog.failedInARow(checkEngineFolder);
+            if (failed.size() < checkengine.core.scan.StartLog.OFFER_AFTER) return null;
+            if (checkengine.core.strip.GoBack.plan(gameDir, checkEngineFolder).isEmpty()) return null;
+            Changes changes = changedSince(PackSnapshot.load(checkEngineFolder), now, gameDir.resolve("mods"));
+            Message m = new Message(Level.SAFE_START,
+                    List.of(t("safe_start.failed", failed.size(),
+                            checkengine.core.ui.UiText.date(checkengine.core.scan.StartLog.when(failed.get(failed.size() - 1))))),
+                    List.of(), changedLines(changes), List.of(t("safe_start.fix")), null);
+            return changes == null ? m : m.withChangedSince(checkengine.core.ui.UiText.date(changes.since()));
+        } catch (IOException | RuntimeException e) {
+            return null; // never the reason a game doesn't start
+        }
+    }
+
+    /** As below; and when its fix points at what changed, the changes are listed in the window itself (0.30). */
+    private static Message repeat(Path gameDir, Path checkEngineFolder, PackSnapshot now) {
+        Message m = repeat0(gameDir, checkEngineFolder, now);
+        try {
+            if (m == null || m.fixes().stream().noneMatch(f -> f.contains(CHANGED_TAB))) return m;
+            return sayChanges(m, changedSince(PackSnapshot.load(checkEngineFolder), now, gameDir.resolve("mods")));
+        } catch (RuntimeException e) {
+            return m;
+        }
+    }
+
+    /** What an answer says about the list of changes; the window has no tabs, so it must not be sent to one. */
+    static final String CHANGED_TAB = checkengine.core.crash.CrashTranslator.CHANGED_WHERE;
+
+    /**
+     * The same message with "Changed since it last worked" listed in it and the fix pointing there. With nothing
+     * changed (or no start that worked to compare with) the sentence about changes is left out: there is no list.
+     */
+    static Message sayChanges(Message m, Changes changes) {
+        List<String> lines = changedLines(changes);
+        List<String> fixes = m.fixes().stream().map(f -> lines.isEmpty() ? checkengine.core.crash.CrashTranslator.withoutChanges(f)
+                : f.replace(CHANGED_TAB, t("changed.here"))).toList();
+        return new Message(m.level(), m.problems(), m.details(), lines.isEmpty() ? m.changed() : lines, fixes, m.report(),
+                m.stripMine(), m.stripMineMods(), m.stripMineLocked(), m.quitFix(), m.goBack(), m.goBackRun(),
+                m.stripMineConfigs(), lines.isEmpty() ? m.changedSince() : checkengine.core.ui.UiText.date(changes.since()),
+                m.answer(), m.missing());
+    }
+
+    /** The last launch failed and the mods are the same now: what is known about it. */
+    private static Message repeat0(Path gameDir, Path checkEngineFolder, PackSnapshot now) {
         PackSnapshot previous = PackSnapshot.load(checkEngineFolder, LAST_LAUNCH_FILE);
         boolean previousStarted = reachedTitleScreen(checkEngineFolder);
         long previousLaunch = startedAt(checkEngineFolder);
@@ -543,6 +645,37 @@ public final class LaunchIntercept {
             details = crash.save(checkEngineFolder);
         } catch (IOException e) {
             details = crash.file();
+        }
+        // One settings file couldn't be read and the crash names it (0.30): only that file is renamed, before the game
+        // closes, and the mod makes a new one at the next start.
+        checkengine.core.crash.BrokenConfig.Found broken = checkengine.core.crash.BrokenConfig.find(gameDir, crash.file());
+        if (broken != null) {
+            // the copy kept at the last start that worked comes first: a rename alone loses the player's settings
+            String owner = names(now).shown(broken.mod());
+            String kept = checkengine.core.crash.BrokenConfig.goodCopyDate(broken, checkEngineFolder);
+            List<String> lines = new ArrayList<>(List.of(kept != null
+                    ? t("config.copy", broken.path(), checkengine.core.ui.UiText.date(kept), broken.name())
+                    : t("config.rename", broken.path(), broken.name(), owner)));
+            if (kept != null) lines.add(t("config.rename_instead.note", owner));
+            String copy = checkengine.core.crash.BrokenConfig.dovetailCopy(broken);
+            if (copy != null) lines.add(t("config.dovetail", checkengine.core.ui.UiText.date(copy)));
+            Message m = mayFail(crash, details, names(now));
+            Runnable rename = () -> {
+                try {
+                    checkengine.core.crash.BrokenConfig.rename(broken);
+                } catch (IOException e) {
+                    checkengine.core.ui.Problem.record(checkEngineFolder, "rename a broken config (window)", e);
+                }
+            };
+            Runnable putBack = () -> {
+                try {
+                    checkengine.core.crash.BrokenConfig.putBack(broken, checkEngineFolder);
+                } catch (IOException e) {
+                    checkengine.core.ui.Problem.record(checkEngineFolder, "put a kept config back (window)", e);
+                }
+            };
+            return new Message(m.level(), m.problems(), m.details(), m.changed(), lines, m.report()).withAnswer(m.answer())
+                    .withQuitFix(kept != null ? new QuitFixes(putBack, t("config.rename_instead"), rename) : rename);
         }
         // The modpack maker switched the search off: say what happened, offer no search.
         if (!checkengine.core.scan.Modules.load(gameDir)
@@ -731,10 +864,11 @@ public final class LaunchIntercept {
             try {
                 // the game hasn't loaded anything yet: configs go back now; locked jars at the next start
                 checkengine.core.strip.GoBack.apply(gameDir, folder, plan, configs, false);
+                quitBy = "Go back";
             } catch (IOException e) {
                 throw new java.io.UncheckedIOException(e); // the window says so
             }
-        }));
+        }, plan.hasMods() ? checkengine.core.scan.WorldsSince.lastGood(gameDir, folder) : List.of()));
     }
 
     /** As {@link #ask(Message)}, with the pack's name and help link from {@code gameDir} (see PackInfo). */
@@ -748,6 +882,7 @@ public final class LaunchIntercept {
             Choice c = whileOpen(() -> Popup.show(shown, logo(), checkengine.core.scan.PackInfo.load(gameDir), gameDir));
             if (c == Choice.STRIP_MINE && message.stripMine() != null) {
                 message.stripMine().run(); // the helper sets up round 1 once the game has closed
+                quitBy = "Find the Bad Mod";
                 return Choice.QUIT;
             }
             return c;
@@ -784,6 +919,13 @@ public final class LaunchIntercept {
             noteWindow(open);
             checkengine.core.scan.StartupTimes.windowWasOpen(open);
         }
+    }
+
+    private static volatile String quitBy = "Quit";
+
+    /** For the log when the game closes before loading: which button closed it (Quit, Go back, Find the Bad Mod). */
+    public static String quitLine() {
+        return "the player chose " + quitBy + " before loading";
     }
 
     private static long windowOpenMillis = -1;

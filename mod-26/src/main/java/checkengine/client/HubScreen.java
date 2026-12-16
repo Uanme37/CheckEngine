@@ -51,7 +51,8 @@ final class HubScreen {
                         java.util.Set<String> hidden, boolean newSinceGoBack,
                         checkengine.core.crash.NoReportStop.Shown stop,
                         checkengine.core.crash.StoppedSuddenly.Stop sudden,
-                        List<checkengine.core.crash.StoppedSuddenly.Stop> stops) {
+                        List<checkengine.core.crash.StoppedSuddenly.Stop> stops,
+                        List<checkengine.core.scan.StartLog.Lamp> lamps) {
         /** Still there and not hidden with Don't show again: what the Health tab and the tab's number count. */
         List<WarningLog.Entry> openWarnings() {
             return warnings.stream().filter(e -> e.stillThere() && !hidden.contains(e.key())).toList();
@@ -127,7 +128,8 @@ final class HubScreen {
         return new Data(StartupTimes.load(ce), launches, LaunchHistory.slower(launches), plan,
                 plan == null && checkengine.core.strip.GoBackPlans.working(), GoBack.done(ce) ? GoBack.undoSummary(ce) : null,
                 WarningLog.entries(ce), crash, CrashDoctor.crashedSinceItWorked(game, ce), CrashDoctor.startedFineSince(ce, crash), list, report != null, rows.size(),
-                ModNames.of(report), checkengine.core.scan.PackInfo.load(game).headlineName(),
+                // a mod that crashed the game and is gone now is called what the crash report calls it
+                ModNames.of(report).rememberingNames(crash == null ? null : crash.reportNames()).remembering(report == null ? null : report.changes()), checkengine.core.scan.PackInfo.load(game).headlineName(),
                 // the title screen button's own state: the header lamp is worked out from the same thing
                 TitleButtons.state(false),
                 report == null ? java.util.Set.of() : new java.util.HashSet<>(checkengine.core.scan.Quiet.hiddenKeys(ce,
@@ -138,7 +140,8 @@ final class HubScreen {
                         ? checkengine.core.crash.NoReportStop.forTab(game, ce, report == null ? null : report.jars()) : null,
                 // the launch before this one stopped suddenly (0.28). Not part of stepping aside for another crash
                 // helper: no crash report exists, so nothing else explains it.
-                sudden, checkengine.core.crash.StoppedSuddenly.history(ce));
+                sudden, checkengine.core.crash.StoppedSuddenly.history(ce),
+                checkengine.core.scan.StartLog.lamps(ce, launches, 10));
     }
 
     // ---- the screen ----
@@ -210,19 +213,22 @@ final class HubScreen {
             out.add(new Card.Gap(3));
             out.add(new Card.Lamp(Card.LampKind.WARNING, d.slower().text(), Kit.TEXT));
         }
-        if (!launches.isEmpty()) {
+        if (!d.lamps().isEmpty()) {
             out.add(new Card.Gap(4));
             out.add(new Card.Divider());
             out.add(new Card.Gap(4));
-            // one lamp per start that reached the title screen, oldest first: amber for one clearly slower than
-            // usual. A launch that crashed before that isn't in the history, so the row says "good starts".
-            long all = LaunchHistory.usual(launches);
-            List<LaunchHistory.Launch> last = launches.subList(Math.max(0, launches.size() - 10), launches.size());
+            // one lamp per start, oldest first: amber for one clearly slower than usual, a red X for one that crashed
+            // (0.30). With no crash among them they are all good starts, and the row says so.
             List<Card.LampKind> lamps = new ArrayList<>();
-            for (LaunchHistory.Launch l : last) {
-                lamps.add(LaunchHistory.clearlySlower(l.ms(), all) ? Card.LampKind.WARNING : Card.LampKind.WORKED);
+            for (checkengine.core.scan.StartLog.Lamp l : d.lamps()) {
+                lamps.add(switch (l) {
+                    case CRASHED -> Card.LampKind.CRASHED;
+                    case SLOWER -> Card.LampKind.WARNING;
+                    case WORKED -> Card.LampKind.WORKED;
+                });
             }
-            out.add(new Card.Lamps(last.size() == 1 ? tr("checkengine.health.launch") : tr("checkengine.health.launches", last.size()), lamps));
+            out.add(new Card.Lamps(lamps.contains(Card.LampKind.CRASHED) ? tr("checkengine.health.starts", lamps.size())
+                    : lamps.size() == 1 ? tr("checkengine.health.launch") : tr("checkengine.health.launches", lamps.size()), lamps));
         }
         // The game stopped suddenly (0.28): one line per stop on record, newest first. They stay.
         if (!d.stops().isEmpty()) {
@@ -253,7 +259,8 @@ final class HubScreen {
         for (int i = 0; i < Math.min(WARNINGS_ON_HEALTH, open.size()); i++) {
             WarningLog.Entry e = open.get(i);
             out.add(new Card.Gap(5));
-            out.add(new Card.LampRow("warning:" + i, Card.LampKind.WARNING, d.names().title(e.title()), Kit.TEXT,
+            // a problem that stops a mod loading keeps the red lamp it has on Problems found (0.30 round)
+            out.add(new Card.LampRow("warning:" + i, checkengine.core.ui.HealthLamp.of(e.severity()), d.names().title(e.title()), Kit.TEXT,
                     "\n" + tr("checkengine.health.warning.since", date(e.firstSeen())), Kit.MUTED));
         }
         if (open.size() > WARNINGS_ON_HEALTH) {
@@ -301,17 +308,31 @@ final class HubScreen {
             out.add(new Card.Heading(plan.lastWorkedShort() == null ? tr("checkengine.goback.what_changes")
                     : tr("checkengine.goback.last_worked", plan.lastWorkedShort())));
             out.add(new Card.Para(plan.summary() + ".", Kit.TEXT));
-            plan.lines().stream().limit(10).forEach(l -> out.add(new Card.Para("- " + l, Kit.MUTED)));
+            plan.lines().stream().limit(10).forEach(l -> out.add(new Card.Para(checkengine.core.ui.ModLine.parts("- ", l, Kit.MUTED, Kit.NAME))));
             if (plan.lines().size() > 10) out.add(new Card.Para(tr("checkengine.goback.more", plan.lines().size() - 10), Kit.MUTED));
             out.add(new Card.Gap(5));
             out.add(new Card.Lamp(Card.LampKind.WORKED, tr("checkengine.health.goback.safe"), Kit.TEXT));
-        } else {
+        } else if (d.undo() == null) {
+            // right after Go back the line below says what happened: "nothing changed" next to Put it back read odd
             out.add(new Card.Para(tr("checkengine.health.goback.nothing"), Kit.MUTED));
         }
+        // why old versions can't come back here (Prism Launcher, or a drive without links): one line (0.30)
+        if (plan != null && plan.note() != null && !d.planWorking()) {
+            out.add(new Card.Gap(3));
+            out.add(new Card.Para(plan.note(), Kit.MUTED));
+        }
+        // config files a mod writes back in every launch are no changes: one line, folded to a number (0.30)
+        if (plan != null && !plan.rewritten().isEmpty()) {
+            out.add(new Card.Gap(3));
+            int n = plan.rewritten().size();
+            out.add(new Card.Para(n == 1 ? tr("checkengine.health.rewritten.one") : tr("checkengine.health.rewritten.many", n), Kit.MUTED));
+        }
         if (d.undo() != null) {
-            out.add(new Card.Gap(5));
-            out.add(new Card.Divider());
-            out.add(new Card.Gap(4));
+            if (!out.isEmpty()) {
+                out.add(new Card.Gap(5));
+                out.add(new Card.Divider());
+                out.add(new Card.Gap(4));
+            }
             out.add(new Card.Para(tr("checkengine.health.goback.went_back", d.undo()), Kit.TEXT));
         }
         return out;
@@ -335,7 +356,7 @@ final class HubScreen {
                 out.add(new Card.Lamp(Card.LampKind.OFF, d.names().title(e.title()), Kit.MUTED,
                         "\n" + tr("checkengine.health.warnings.hidden", date(e.firstSeen())), Kit.MUTED));
             } else if (e.stillThere()) {
-                out.add(new Card.Lamp(Card.LampKind.WARNING, d.names().title(e.title()), Kit.TEXT,
+                out.add(new Card.Lamp(checkengine.core.ui.HealthLamp.of(e.severity()), d.names().title(e.title()), Kit.TEXT,
                         "\n" + tr("checkengine.health.warnings.still", date(e.firstSeen())), Kit.MUTED));
             } else {
                 out.add(new Card.Lamp(Card.LampKind.WORKED, d.names().title(e.title()), Kit.MUTED,
@@ -356,7 +377,9 @@ final class HubScreen {
         if (stop != null) {
             // no crash report, so this is what that launch's log says: the mod that failed to load, never as the cause.
             out.add(new Card.Lamp(Card.LampKind.CRASHED, checkengine.core.intercept.LaunchIntercept.stopAnswer(stop.mod()).line(), Kit.TEXT,
-                    "\n" + checkengine.core.intercept.LaunchIntercept.stopText(stop.mod(), stop.other()) + "\n" + checkengine.core.text.Lang.get("window.stop.when", checkengine.core.ui.UiText.date(stop.when())), Kit.MUTED));
+                    "\n" + checkengine.core.intercept.LaunchIntercept.stopText(stop.mod(), stop.other())
+                            + (stop.also().isEmpty() ? "" : "\n" + checkengine.core.intercept.LaunchIntercept.alsoText(stop.also()))
+                            + "\n" + checkengine.core.text.Lang.get("window.stop.when", checkengine.core.ui.UiText.date(stop.when())), Kit.MUTED));
             out.add(new Card.Gap(4));
             out.add(new Card.Para(tr("checkengine.health.stop.note"), Kit.MUTED));
             if (crash == null) return out;

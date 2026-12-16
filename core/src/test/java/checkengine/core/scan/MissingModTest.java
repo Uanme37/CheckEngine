@@ -38,7 +38,7 @@ class MissingModTest {
         jar("demofarm", needs("demofarm", "demolib", "Alex", "https://example.com/demo-library"), "demofarm-1.0.jar");
         MissingMod m = scan().missing();
         assertEquals(List.of("demolib is the mod's ID, not its page name. The page may be called something else.",
-                "DEMOFARM is by Alex. A library is usually by the same author as the mod that needs it."), m.lines());
+                "DEMOFARM is by Alex."), m.lines());
         assertEquals(List.of("Link from DEMOFARM: https://example.com/demo-library", "Search CurseForge for demolib"),
                 m.pages().stream().map(MissingMod.Page::label).toList());
         assertEquals("https://example.com/demo-library", m.pages().get(0).url());

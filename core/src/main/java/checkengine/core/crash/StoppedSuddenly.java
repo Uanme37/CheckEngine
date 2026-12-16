@@ -75,6 +75,7 @@ public final class StoppedSuddenly {
             if (previous == null) return null;
             String key = checkEngineFolder.toAbsolutePath() + "|" + previous.started();
             if (key.equals(shownKey)) return shown;
+            if (LaunchRecord.previousStillThere(checkEngineFolder)) return null; // asked again when the screen opens
             Stop out = lastLaunch(gameDir, checkEngineFolder);
             shownKey = key;
             shown = out;
@@ -100,7 +101,8 @@ public final class StoppedSuddenly {
             for (Path crash : CrashDoctor.crashFiles(gameDir)) {
                 if (Files.getLastModifiedTime(crash).toMillis() >= previous.started()) return null;
             }
-            // 3. it closed itself
+            // 3. it closed itself, or it is still closing. The lock is asked first: it goes after the note is written
+            if (LaunchRecord.previousStillThere(checkEngineFolder)) return null;
             if (LaunchRecord.previousEnded(checkEngineFolder) >= previous.started()) return null;
             // 0.27: its log says which mod failed to load
             if (NoReportStop.lastLaunch(gameDir, checkEngineFolder) != null) return null;

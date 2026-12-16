@@ -720,6 +720,16 @@ public final class CrashTranslator {
         return checkengine.core.text.Lang.get("crash.find.hint", checkengine.core.text.Lang.get("crash.find.rounds"));
     }
 
+    /** The start of the sentence about what changed. */
+    public static final String CHANGED_MAYBE = "A mod added or updated since the game last started fine may be the cause: ";
+    /** Where Crash Help lists what changed: a row on its Fix tab (checkengine.crash.tab.fix). It has no Changed tab. */
+    public static final String CHANGED_WHERE = "the Fix tab lists what changed.";
+
+    /** {@code fix} without the sentence that points at the list of changes, for a page that has no such list. */
+    public static String withoutChanges(String fix) {
+        return fix == null ? null : fix.replace(CHANGED_MAYBE + CHANGED_WHERE + " ", "");
+    }
+
     private static final Pattern CLASS_FILE = Pattern.compile("class file version (\\d+)");
     private static final Pattern MC_VERSION = Pattern.compile("^\\s*Minecraft Version: (\\S+)");
 
@@ -853,7 +863,7 @@ public final class CrashTranslator {
                     culprit != null ? culprit + "'s code patch failed" : "A mod's code patch failed",
                     "A mod's code patch (mixin) couldn't be applied. Another mod, or a different game version, may "
                             + "have changed that code first, so another mod may be the cause." + where + suspectLine,
-                    "A mod added or updated since the game last started fine may be the cause: the Changed tab lists them. "
+                    CHANGED_MAYBE + CHANGED_WHERE + " "
                             // the title names the mod that broke: what isn't known is the OTHER mod
                             + (culprit != null ? findOtherHint() : findHint()),
                     List.of());
