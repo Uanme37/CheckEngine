@@ -154,7 +154,12 @@ public final class LaunchIntercept {
         }
 
         /** Plain text, for the log and for the simple fallback box. */
+        /** The window's words for the log: mod names plain, never marked (0.31). */
         public String toText() {
+            return checkengine.core.ui.Marks.plain(text());
+        }
+
+        private String text() {
             StringBuilder sb = new StringBuilder(headline()).append('\n');
             if (answer != null) sb.append(answer.line()).append('\n');
             problems.forEach(p -> sb.append(p).append('\n'));
@@ -185,7 +190,7 @@ public final class LaunchIntercept {
     public static Message willFail(List<RootProblem> roots, Changes changes, Path report) {
         List<String> problems = new ArrayList<>();
         // a mod that was removed is called what its own jar called it, the same name as in the Changed list below
-        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.NONE.remembering(changes);
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.NONE.remembering(changes).onScreen(); // blue
         // all of them: the window scrolls. A missing library by its name too: "Balm (balm) is missing"
         for (RootProblem r : roots) problems.add(names.title(r.title()));
         List<String> details = new ArrayList<>();
@@ -285,11 +290,12 @@ public final class LaunchIntercept {
 
     /** Where it had got to and when, as one sentence. */
     public static String suddenText(checkengine.core.crash.StoppedSuddenly.Stop stop) {
-        String date = checkengine.core.ui.UiText.date(stop.when());
+        String date = suddenWhen(stop);
         return switch (stop.where()) {
             case checkengine.core.scan.LaunchRecord.WORLD -> t("sudden.world", date);
             case checkengine.core.scan.LaunchRecord.SAVING -> t("sudden.saving", date);
             case checkengine.core.scan.LaunchRecord.TITLE -> t("sudden.title_screen", date);
+            case checkengine.core.scan.LaunchRecord.JOINING -> t("sudden.joining", date);
             default -> t("sudden.loading", date);
         };
     }
@@ -302,15 +308,32 @@ public final class LaunchIntercept {
         return out;
     }
 
-    /** "Stopped suddenly: 10 Dec 20:41, in a world": the launch history row. */
+    /**
+     * When it stopped, said the same in the window and in Launch History (0.31): "around 10 Dec 20:52 (started 20:41)"
+     * from that launch's last still-alive time (written about once a minute, hence "around"); without one only
+     * "(started 10 Dec 20:41)", so the start is never read as the stop.
+     */
+    public static String suddenWhen(checkengine.core.crash.StoppedSuddenly.Stop stop) {
+        String started = checkengine.core.ui.UiText.date(stop.when());
+        String around = stop.stoppedAround();
+        if (around == null) return t("sudden.when.started", started);
+        // the start's day only when it differs from the stop's
+        String start = around.substring(0, 10).equals(stop.when().substring(0, 10)) ? stop.when().substring(11, 16) : started;
+        return t("sudden.when.around", checkengine.core.ui.UiText.date(around), start);
+    }
+
+    /** "Stopped suddenly around 10 Dec 20:52 (started 20:41), in a world": the launch history row. */
     public static String suddenRow(checkengine.core.crash.StoppedSuddenly.Stop stop) {
         String where = switch (stop.where()) {
             case checkengine.core.scan.LaunchRecord.WORLD -> t("sudden.where.world");
             case checkengine.core.scan.LaunchRecord.SAVING -> t("sudden.where.saving");
             case checkengine.core.scan.LaunchRecord.TITLE -> t("sudden.where.title");
+            case checkengine.core.scan.LaunchRecord.JOINING -> t("sudden.where.joining");
             default -> t("sudden.where.loading");
         };
-        return t("sudden.row", checkengine.core.ui.UiText.date(stop.when()), where);
+        String row = t("sudden.row", suddenWhen(stop), where);
+        // a join that never got in is often closed on purpose, e.g. on "Timed out" (0.31)
+        return checkengine.core.scan.LaunchRecord.JOINING.equals(stop.where()) ? t("sudden.row.self", row) : row;
     }
 
     /** The launch before this one stopped suddenly while loading: said in the window, since this one may not get in. */
@@ -476,7 +499,8 @@ public final class LaunchIntercept {
                 : t("result.and_many", foundName, others.size(), list);
         List<String> fixes = List.of(t("result.mod.fix", what), t(afterStop ? "result.mod.fix.or.stop" : "result.mod.fix.or"));
         Message m = new Message(Level.FOUND, problems, details, List.of(), fixes, report);
-        if (modsFolder == null) return m;
+        // where Check Engine may not switch mods off, the found mod is only named (0.31)
+        if (modsFolder == null || !checkengine.core.scan.Launcher.jarsAllowed()) return m;
         List<String> toSwitch = off;
         return m.withQuitFix(() -> {
             List<String> locked = StripMine.switchOff(modsFolder, toSwitch);
@@ -515,7 +539,7 @@ public final class LaunchIntercept {
         now.mods().forEach((id, e) -> {
             if (e.name() != null && !e.name().isBlank()) out.put(id, e.name());
         });
-        return checkengine.core.scan.ModNames.of(out);
+        return checkengine.core.scan.ModNames.of(out).onScreen(); // the window's text: names in blue (0.31)
     }
 
     /** The mods of the latest launch, whether it worked or crashed. */
@@ -845,6 +869,26 @@ public final class LaunchIntercept {
      * Offers "Go back to when it worked" when anything changed since the pack last worked: new mods off, old versions
      * and removed mods back, configs back, in one click. Not for Misfire's own result (it already names the mod).
      */
+    /**
+     * The message as this launcher allows it (0.31): where Check Engine may not switch mods on or off, the fixes that
+     * do (Go back, Find the Bad Mod over mods) are left out and one line says so. A search over configs stays.
+     */
+    static Message forLauncher(Message m) {
+        String locked = checkengine.core.scan.Launcher.lockedLine();
+        if (locked == null) return m;
+        boolean strip = m.stripMine() != null && !m.stripMineConfigs(), goBack = m.goBackRun() != null || m.goBack() != null && !m.goBack().isEmpty();
+        // the sentences that point at those fixes are said another way, whether or not a button was there
+        java.util.function.UnaryOperator<List<String>> words = l -> l == null ? null
+                : l.stream().map(checkengine.core.ui.HiddenFixes::reword).toList();
+        List<String> fixes = new ArrayList<>(words.apply(m.fixes()));
+        if ((strip || goBack) && !fixes.contains(locked)) fixes.add(locked);
+        if (!strip && !goBack && fixes.equals(m.fixes()) && words.apply(m.problems()).equals(m.problems())
+                && words.apply(m.details()).equals(m.details())) return m;
+        return new Message(m.level(), words.apply(m.problems()), words.apply(m.details()), m.changed(), fixes, m.report(),
+                strip ? null : m.stripMine(), strip ? 0 : m.stripMineMods(), strip ? null : m.stripMineLocked(), m.quitFix(),
+                List.of(), null, m.stripMineConfigs(), m.changedSince(), m.answer(), m.missing());
+    }
+
     static Message withGoBack(Message m, Path gameDir) {
         if (gameDir == null || searchDone(m.level())) return m;
         Path folder = gameDir.resolve("checkengine");
@@ -877,7 +921,7 @@ public final class LaunchIntercept {
         try {
             checkengine.core.ui.ScreenHelp.misfire(checkengine.core.scan.Modules.load(gameDir)
                     .on(checkengine.core.scan.Modules.Part.MISFIRE));
-            message = withGoBack(message, gameDir);
+            message = forLauncher(withGoBack(message, gameDir));
             Message shown = message;
             Choice c = whileOpen(() -> Popup.show(shown, logo(), checkengine.core.scan.PackInfo.load(gameDir), gameDir));
             if (c == Choice.STRIP_MINE && message.stripMine() != null) {

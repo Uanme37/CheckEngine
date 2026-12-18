@@ -89,7 +89,7 @@ public final class KeptJars {
     }
 
     /** The Go back tab's line in a Prism Launcher or MultiMC instance. */
-    public static final String PRISM_NOTE = "In Prism Launcher, Go back can't bring back an older version of an updated mod.";
+    public static final String PRISM_NOTE = "In Prism Launcher, Go back can't bring back an older version of an updated mod, or a mod that was deleted.";
 
     /**
      * Prism Launcher and MultiMC mark every mod file that has a second name ("hard linked elsewhere"): a player saw it

@@ -54,7 +54,7 @@ final class JoinFailScreen {
         // whose message it was is a fact from the kick text itself, so it gets no confidence word
         if (r.mod() != null && report != null) {
             body.add(new Card.Para(tr("checkengine.kick.mod",
-                    checkengine.core.scan.ModNames.of(report).shown(r.mod())), Kit.TEXT));
+                    checkengine.core.scan.ModNames.of(report).onScreen().shown(r.mod())), Kit.TEXT));
         }
         body.add(new Card.Gap(3));
         body.add(new Card.Lamp(Card.LampKind.WARNING, tr(key + ".2"), Kit.TEXT));

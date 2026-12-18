@@ -46,7 +46,8 @@ public final class Lang {
             if (s == null) s = GAME_EN.get(ref);
             if (s == null) return ref;
         }
-        return args.length == 0 && s.indexOf('%') < 0 ? s : fill(s, args);
+        // no Check Pack.bat in this modpack: no sentence sends the player to it (0.31; unchanged outside a game)
+        return checkengine.core.ui.CheckPackBat.reword(args.length == 0 && s.indexOf('%') < 0 ? s : fill(s, args));
     }
 
     /** True when English has this key. */

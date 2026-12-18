@@ -74,7 +74,7 @@ public final class JoinMismatchScreen extends CardScreen {
             Files.writeString(reportFile(), JoinMismatch.toText(null, findings),
                     StandardCharsets.UTF_8);
             CheckEngine.LOGGER.warn("Check Engine: couldn't join, {}. Details: {}", Report.summary(findings), reportFile());
-            return new JoinMismatchScreen(screen, back == null ? new TitleScreen() : back, findings, failures);
+            return new JoinMismatchScreen(screen, back == null ? new TitleScreen() : back, JoinMismatch.explain(failures, mine, "NeoForge", true), failures); // names blue on screen only (0.31)
         } catch (ReflectiveOperationException | RuntimeException | IOException e) {
             CheckEngine.LOGGER.warn("Check Engine: couldn't explain the mod mismatch, showing NeoForge's screen", e);
             return null;

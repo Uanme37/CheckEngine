@@ -34,12 +34,14 @@ final class AwtCanvas implements Canvas {
 
     @Override
     public void text(String text, int x, int y, int rgb) {
+        // a marked mod name: drawn in blue, the marks never as letters (0.31)
+        if (checkengine.core.ui.Marks.draw(text, x, y, rgb, this::text, letters::width)) return;
         letters.draw(g, text, x, y, rgb, scale);
     }
 
     @Override
     public int width(String text) {
-        return letters.width(text);
+        return letters.width(checkengine.core.ui.Marks.plain(text));
     }
 
     @Override

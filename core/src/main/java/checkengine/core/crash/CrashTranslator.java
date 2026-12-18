@@ -604,8 +604,8 @@ public final class CrashTranslator {
             return new Finding(Severity.ERROR, Finding.CLIENT_ONLY_ON_SERVER, "Client-only mod on the server: " + mod,
                     mod + " uses game code that only exists on the player's side (graphics, screens), so it can't run "
                             + "on a server.",
-                    "Remove " + mod + " from the server. Players keep it in their own modpack. "
-                            + "Check Pack.bat's serverpack command builds a server copy without these mods.", files);
+                    checkengine.core.ui.CheckPackBat.reword("Remove " + mod + " from the server. Players keep it in their own modpack. "
+                            + "Check Pack.bat's serverpack command builds a server copy without these mods."), files);
         }
         if ((m = EVENT_ERROR.matcher(msg)).find()) {
             String when = m.group(3) != null ? m.group(3) : m.group(4).replace('_', ' ');
@@ -718,6 +718,23 @@ public final class CrashTranslator {
     /** The fix when Crash Help can't name the mod: Find the Bad Mod finds it by switching mods off. */
     public static String findHint() {
         return checkengine.core.text.Lang.get("crash.find.hint", checkengine.core.text.Lang.get("crash.find.rounds"));
+    }
+
+    private static final Pattern TRY_UPDATING = Pattern.compile("Try updating (.+?) first\\. If it still crashes, ");
+    private static final Pattern UPDATE_SURE = Pattern.compile("If there's a newer version of (.+?), update it\\. If you "
+            + "already have the newest one, remove .+? or send this crash report to its author\\.");
+
+    /**
+     * {@code fix} for a blamed mod that was added right before the crash: turn it off, not "try updating it first"
+     * (0.31 Prism round: a mod just put in is the change to undo). Other fixes stay as they are.
+     */
+    public static String forJustAdded(String fix) {
+        if (fix == null) return null;
+        String r = TRY_UPDATING.matcher(fix).replaceFirst(m -> Matcher.quoteReplacement("Turn " + m.group(1)
+                + " off first: it was added right before this crash. If it still crashes, "));
+        return UPDATE_SURE.matcher(r).replaceFirst(m -> Matcher.quoteReplacement("Turn " + m.group(1)
+                + " off: it was added right before this crash. If you need it, look for a newer version or send this "
+                + "crash report to its author."));
     }
 
     /** The start of the sentence about what changed. */

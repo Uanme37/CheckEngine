@@ -82,7 +82,7 @@ class StoppedSuddenlyWindowTest {
         assertEquals(Level.STOPPED, m.level());
         String text = m.toText();
         assertTrue(text.startsWith("THE GAME STOPPED WHILE LOADING"), text);
-        assertTrue(text.contains("stopped suddenly while loading. It left no crash report and its log does not say why."), text);
+        assertTrue(text.contains("stopped suddenly (started ") && text.contains(") while loading. It left no crash report and its log does not say why."), text);
         assertTrue(text.contains("14:16"), text);
         assertTrue(text.contains("If you closed it yourself, ignore this."), text);
         assertNull(m.answer(), "no stamp: no word on how it ended, so no confidence word either");
@@ -150,12 +150,12 @@ class StoppedSuddenlyWindowTest {
     void theSentencesForEveryPlace() {
         long at = today("20:41:00");
         assertTrue(LaunchIntercept.suddenText(new StoppedSuddenly.Stop(at, LaunchRecord.TITLE, 0))
-                .endsWith("stopped suddenly at the title screen and left no crash report."));
+                .matches("The last game stopped suddenly \\(started \\d+ \\w+ 20:41\\) at the title screen and left no crash report\\."));
         assertTrue(LaunchIntercept.suddenText(new StoppedSuddenly.Stop(at, LaunchRecord.WORLD, 0))
-                .endsWith("stopped suddenly while you were in a world and left no crash report."));
+                .endsWith("20:41) while you were in a world and left no crash report."));
         assertTrue(LaunchIntercept.suddenText(new StoppedSuddenly.Stop(at, LaunchRecord.SAVING, 0))
-                .endsWith("stopped suddenly while it was saving the world and left no crash report."));
-        assertTrue(LaunchIntercept.suddenRow(new StoppedSuddenly.Stop(at, LaunchRecord.SAVING, 0)).endsWith("20:41, while saving the world"));
+                .endsWith("20:41) while it was saving the world and left no crash report."));
+        assertTrue(LaunchIntercept.suddenRow(new StoppedSuddenly.Stop(at, LaunchRecord.SAVING, 0)).endsWith("20:41), while saving the world"));
         for (String where : new String[] {LaunchRecord.TITLE, LaunchRecord.WORLD, LaunchRecord.SAVING, LaunchRecord.LOADING}) {
             assertEquals(java.util.List.of("If you closed it yourself, ignore this."),
                     LaunchIntercept.suddenLines(new StoppedSuddenly.Stop(at, where, 0)), where);

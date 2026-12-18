@@ -47,6 +47,26 @@ public final class Answer {
         return sentence.endsWith(tail) ? sentence.substring(0, sentence.length() - tail.length()) : sentence;
     }
 
+    /**
+     * On a screen only (0.31): the mod's name in the answer's sentence, marked to be drawn blue like the answer line
+     * above it ("Crash in Demo Machines (demomachines)"). The first place the name stands as whole words; a sentence
+     * that already carries marks, or doesn't hold the name, stays as it is. Never for Copy for help or a file.
+     *
+     * @param name the mod, marked or plain (null: the sentence stays as it is)
+     */
+    public static String marked(String sentence, String name) {
+        if (sentence == null || name == null || Marks.has(sentence)) return sentence;
+        String plain = Marks.plain(name);
+        if (plain.isBlank()) return sentence;
+        for (int at = sentence.indexOf(plain); at >= 0; at = sentence.indexOf(plain, at + 1)) {
+            int end = at + plain.length();
+            boolean whole = (at == 0 || !Character.isLetterOrDigit(sentence.charAt(at - 1)))
+                    && (end == sentence.length() || !Character.isLetterOrDigit(sentence.charAt(end)));
+            if (whole) return sentence.substring(0, at) + Marks.name(plain) + sentence.substring(end);
+        }
+        return sentence;
+    }
+
     /** The text key of how sure: "checkengine.confidence.likely". */
     public static String key(Confidence confidence) {
         return "checkengine.confidence." + confidence.name().toLowerCase(java.util.Locale.ROOT);

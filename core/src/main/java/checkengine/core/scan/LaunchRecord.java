@@ -23,6 +23,13 @@ public final class LaunchRecord {
     public static final String WORLD = "world";
     /** Only as "where it is now" (0.28): the world is being saved while it closes. */
     public static final String SAVING = "saving";
+    /**
+     * Only as "where it is now" (0.31): a join to a world or server had been going on for a few seconds and had not
+     * got in yet ("Connecting", "Timed out"). Loading was over by then. Written off the game's thread, see WorldSteps.
+     */
+    public static final String JOINING = "joining";
+    /** Set once this launch got into a world (0.31): kept through leaving it again. */
+    static final String IN_WORLD = "in_world";
 
     /** Shared by every part of Check Engine in this game (they don't share classes): when this launch began. */
     static final String PROPERTY = "checkengine.launch.started";
@@ -39,9 +46,12 @@ public final class LaunchRecord {
             this(started, step, step);
         }
 
-        /** Startup worked: the title screen showed, or the launcher's direct join got into a world. */
+        /**
+         * Startup worked: the title screen showed, or the launcher's direct join got into a world, or loading was over
+         * and a join was going on (0.31: a direct join that never got in had still loaded).
+         */
         public boolean gotIn() {
-            return TITLE.equals(step) || WORLD.equals(step);
+            return TITLE.equals(step) || WORLD.equals(step) || JOINING.equals(now);
         }
 
         public boolean reachedTitle() {
@@ -99,6 +109,7 @@ public final class LaunchRecord {
                 p.setProperty("previous_started", current);
                 p.setProperty("previous_step", old.getProperty("step", LOADING));
                 p.setProperty("previous_now", old.getProperty("now", old.getProperty("step", LOADING)));
+                if (old.getProperty(IN_WORLD) != null) p.setProperty("previous_" + IN_WORLD, "true");
                 // what that launch left behind, kept here because this launch overwrites both files (0.28)
                 long was = Long.parseLong(current.strip());
                 long ended = GoodLaunch.endOf(checkEngineFolder, was);
@@ -123,13 +134,14 @@ public final class LaunchRecord {
     }
 
     /** This launch got to {@code step}. Does nothing when no launch is written down. */
-    public static void reached(Path checkEngineFolder, String step) {
+    public static synchronized void reached(Path checkEngineFolder, String step) {
         try {
             Properties p = load(checkEngineFolder);
             if (p.getProperty("started") == null) return;
             if (step.equals(p.getProperty("step")) && step.equals(p.getProperty("now"))) return;
             p.setProperty("step", step);
             p.setProperty("now", step);
+            if (WORLD.equals(step)) p.setProperty(IN_WORLD, "true");
             save(checkEngineFolder, p);
         } catch (IOException | RuntimeException ignored) {
             // the title-reached file still says it
@@ -140,11 +152,12 @@ public final class LaunchRecord {
      * Where the game is right now: {@link #TITLE}, {@link #WORLD} or {@link #SAVING}. The step startup reached is not
      * touched. Does nothing when no launch is written down, and writes nothing when it is already so.
      */
-    public static void now(Path checkEngineFolder, String where) {
+    public static synchronized void now(Path checkEngineFolder, String where) {
         try {
             Properties p = load(checkEngineFolder);
             if (p.getProperty("started") == null || where.equals(p.getProperty("now"))) return;
             p.setProperty("now", where);
+            if (WORLD.equals(where)) p.setProperty(IN_WORLD, "true"); // same write, nothing extra
             save(checkEngineFolder, p);
         } catch (IOException | RuntimeException ignored) {
             // the next launch just knows less about where this one was
@@ -170,6 +183,14 @@ public final class LaunchRecord {
     public static boolean previousStillThere(Path checkEngineFolder) {
         Launch before = previous(checkEngineFolder);
         return before != null && RunningGame.stillThere(checkEngineFolder, before.started());
+    }
+
+    /**
+     * Whether the launch before this one got into a world at some point (0.31). False when that isn't known (a record
+     * written before 0.31).
+     */
+    public static boolean previousWasInWorld(Path checkEngineFolder) {
+        return load(checkEngineFolder).getProperty("previous_" + IN_WORLD) != null;
     }
 
     /** The last "still alive" stamp of the launch before this one, or -1 when it wrote none (under 60 s, or 0.27). */

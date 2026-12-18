@@ -35,6 +35,7 @@ public final class CheckEngine {
         // Mods > Check Engine > Config: the player's warnings switch
         if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient()) {
             checkengine.forge.client.ClientEvents.configScreen();
+            checkengine.core.scan.WorldSteps.watchJoins(BootCheck.outputFolder()); // resting until a join (0.31)
         }
         // Dedicated servers measure once they're up (players measure at the title screen, see ClientEvents).
         MinecraftForge.EVENT_BUS.addListener((ServerStartedEvent e) -> {

@@ -37,7 +37,7 @@ public final class CrashDoctorScreen extends CardScreen {
     /** What the screen needs to know about the crash, worked out once when it opens. */
     private record View(ModNames names, Finding main, Finding shown, boolean slim, boolean find, Path world,
                         boolean rescuable, GoBack.Plan plan, boolean gone,
-                        checkengine.core.crash.BrokenConfig.Found broken, boolean firstTime) {
+                        checkengine.core.crash.BrokenConfig.Found broken, boolean firstTime, String locked) {
         boolean canGoBack() {
             return plan != null && !plan.isEmpty();
         }
@@ -76,7 +76,7 @@ public final class CrashDoctorScreen extends CardScreen {
     private static View view(LastCrash crash) {
         Finding main = crash.main();
         // a mod removed since the crash keeps its name from the crash report, not its ID
-        ModNames names = ModNames.of(BootCheck.ready()).rememberingNames(crash.reportNames());
+        ModNames names = ModNames.of(BootCheck.ready()).rememberingNames(crash.reportNames()).onScreen();
         // Another crash helper mod already showed the logs when the game closed: then Crash Help keeps to what it can fix.
         boolean slim = checkengine.core.scan.StepAside.quiet(
                 checkengine.core.scan.StepAside.Feature.COPY_FOR_HELP, FMLPaths.GAMEDIR.get(), BootCheck.ready());
@@ -88,11 +88,17 @@ public final class CrashDoctorScreen extends CardScreen {
         boolean rescuable = checkengine.core.crash.WorldRescue.fits(main) && world != null;
         // Worked out in the background since the game started (it reads every jar); null if it isn't ready.
         GoBack.Plan plan = crash.beforeInstall() || debug ? null : checkengine.core.strip.GoBackPlans.now();
+        // a launcher Check Engine may not switch mods in: no Go back, no search, one line instead (0.31)
+        String locked = (find || plan != null && !plan.isEmpty()) ? checkengine.core.scan.Launcher.lockedLine() : null;
+        if (locked != null) {
+            plan = null;
+            find = false;
+        }
         return new View(names, main, crash.main(names), slim, find, world, rescuable, plan, crash.headlineGone(BootCheck.ready()),
                 // the crash names one settings file that couldn't be read (0.30)
                 checkengine.core.crash.BrokenConfig.find(FMLPaths.GAMEDIR.get(), crash.file()),
                 checkengine.core.crash.FirstTime.take(FMLPaths.GAMEDIR.get().resolve("checkengine"),
-                        !crash.earlier() && !crash.beforeInstall()));
+                        !crash.earlier() && !crash.beforeInstall()), locked);
     }
 
     // ---- the screen ----
@@ -132,11 +138,15 @@ public final class CrashDoctorScreen extends CardScreen {
         String head = crash.headline();
         String name = head == null ? null : v.names().text(head, List.of(head), false);
         String inside = crash.culprit(v.names());
-        java.util.function.UnaryOperator<String> words = t -> v.find() ? t : CrashTranslator.withoutMisfire(t);
+        // in a launcher without Find the Bad Mod: what to do by hand (0.31); with the search switched off: who to ask
+        java.util.function.UnaryOperator<String> words = t -> {
+            String r = checkengine.core.ui.HiddenFixes.reword(t);
+            return v.find() ? r : CrashTranslator.withoutMisfire(r);
+        };
         // the blamed mod is already gone: no "update it", say so instead
         String fix = v.gone() && name != null ? tr(crash.sure() ? "checkengine.crash.fix.removed" : "checkengine.crash.fix.removed_maybe", name)
-                : shown.fix() == null ? null : itNotName(words.apply(v.rescuable() ? shown.fix()
-                : checkengine.core.crash.WorldRescue.fixWithoutRescue(shown.fix())), name, head);
+                : shown.fix() == null ? null : itNotName(words.apply(crash.fixShown(v.rescuable() ? shown.fix()
+                : checkengine.core.crash.WorldRescue.fixWithoutRescue(shown.fix()))), name, head);
         // no list of changes on this page: no sentence that points at it
         if (crash.beforeInstall() || crash.changes() == null || crash.changes().isEmpty()) fix = CrashTranslator.withoutChanges(fix);
         if (v.firstTime()) {
@@ -154,7 +164,8 @@ public final class CrashDoctorScreen extends CardScreen {
             out.add(new Card.Para(words.apply(CrashTranslator.findHint()), Kit.MUTED));
         } else {
             // the first line names the mod only; the answer's own sentence comes under it
-            out.add(new Card.Para(checkengine.core.ui.Answer.sentence(shown.title(), name), Kit.TEXT));
+            // the mod in blue here too, like the answer line (0.31 B9: it was white)
+            out.add(new Card.Para(checkengine.core.ui.Answer.marked(checkengine.core.ui.Answer.sentence(shown.title(), name), name), Kit.TEXT));
             out.add(new Card.Gap(1));
             if (v.broken() != null) {
                 out.add(new Card.Para(tr("checkengine.config.rename.file", v.broken().path()), Kit.TEXT));
@@ -172,8 +183,8 @@ public final class CrashDoctorScreen extends CardScreen {
             }
             if (goBack) {
                 out.add(new Card.Para(change.type() == Changes.Type.ADDED || change.from() == null
-                        ? tr("checkengine.crash.fix.go_back_added", change.name())
-                        : tr("checkengine.crash.fix.go_back", change.name(), change.from()), Kit.TEXT));
+                        ? tr("checkengine.crash.fix.go_back_added", checkengine.core.ui.Marks.name(change.name()))
+                        : tr("checkengine.crash.fix.go_back", checkengine.core.ui.Marks.name(change.name()), change.from()), Kit.TEXT));
                 if (fix != null) {
                     out.add(new Card.Gap(1));
                     out.add(new Card.Para(fix, Kit.MUTED));
@@ -216,6 +227,10 @@ public final class CrashDoctorScreen extends CardScreen {
             out.add(new Card.Gap(4));
             out.add(new Card.Heading(tr("checkengine.crash.other_helper")));
             out.add(new Card.Para(tr("checkengine.crash.other_helper.note"), Kit.MUTED));
+        }
+        if (v.locked() != null) {
+            out.add(new Card.Gap(5));
+            out.add(new Card.Para(v.locked(), Kit.MUTED));
         }
         return out;
     }
@@ -313,9 +328,12 @@ public final class CrashDoctorScreen extends CardScreen {
     /** "?": what this screen is, in plain words. */
     private static Screen help(Screen back) {
         List<Block> body = new ArrayList<>();
+        // lines 3 and 4 are Go back and Find the Bad Mod: in a launcher without them, one line instead (0.31)
+        String locked = checkengine.core.scan.Launcher.lockedLine();
         for (int i = 1; i <= 5; i++) {
+            if (locked != null && i == 4) continue;
             if (i > 1) body.add(new Card.Gap(4));
-            body.add(new Card.Para(tr("checkengine.crash.help." + i), i == 1 ? Kit.TEXT : Kit.MUTED));
+            body.add(new Card.Para(locked != null && i == 3 ? locked : tr("checkengine.crash.help." + i), i == 1 ? Kit.TEXT : Kit.MUTED));
         }
         return page(Kit.Icon.QUESTION, tr("checkengine.crash.help.name"), tr("checkengine.crash.help.sub"), Kit.MUTED, body,
                 List.of(), false, List.of(button("close", "checkengine.screen.done")), () -> Minecraft.getInstance().setScreen(back))

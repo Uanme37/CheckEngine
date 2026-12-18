@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,7 +32,6 @@ import org.junit.jupiter.api.io.TempDir;
  * both metadata files, with another version in neoforge.mods.toml.
  */
 class UpgradeFrom026EvidenceTest {
-    private static final String EVIDENCE_ENV = "CHECKENGINE_EVIDENCE";
 
     @TempDir
     Path game;
@@ -48,10 +46,7 @@ class UpgradeFrom026EvidenceTest {
 
     @Test
     void aListSavedBy026ShowsNoChangeWhenNoModChanged() throws IOException {
-        String set = System.getenv(EVIDENCE_ENV);
-        Assumptions.assumeTrue(set != null && !set.isBlank(), EVIDENCE_ENV + " is not set: real files not checked");
-        Path saved = Path.of(set).resolve("logs-2026-12-12-before-0.27-round").resolve("checkengine");
-        Assumptions.assumeTrue(Files.isDirectory(saved), "the evidence folder of 2026-12-12 is not there: not checked");
+        Path saved = checkengine.core.TestFolders.evidence("logs-2026-12-12-before-0.27-round/checkengine");
         PackSnapshot lastGood = PackSnapshot.load(saved);
         assertNotNull(lastGood);
         assertEquals("2026-12-11T14:12", lastGood.time(), "the list 0.26.0 wrote");

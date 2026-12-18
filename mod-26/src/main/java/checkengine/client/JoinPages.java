@@ -30,6 +30,9 @@ final class JoinPages {
      * @param canFix whether Check Engine can do part of it (then Fix it is the copper button)
      */
     static Card.Spec mismatch(List<Finding> findings, boolean canFix) {
+        // a launcher Check Engine may not switch mods in: no Fix it, one line instead (0.31)
+        String locked = canFix ? checkengine.core.scan.Launcher.lockedLine() : null;
+        if (locked != null) canFix = false;
         List<Block> body = new ArrayList<>();
         boolean first = true;
         for (Finding f : findings) {
@@ -43,6 +46,10 @@ final class JoinPages {
         body.add(new Card.Gap(4));
         if (canFix) {
             body.add(new Card.Para(tr("checkengine.join.fix.what"), Kit.MUTED));
+            body.add(new Card.Gap(4));
+        }
+        if (locked != null) {
+            body.add(new Card.Para(locked, Kit.MUTED));
             body.add(new Card.Gap(4));
         }
         body.add(new Card.Row("mods", tr("checkengine.find.open_mods"), null));

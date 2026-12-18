@@ -22,7 +22,6 @@ import java.time.ZoneId;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,7 +38,6 @@ import org.junit.jupiter.api.io.TempDir;
  * it is set here from what is known about each launch, and each test says so.
  */
 class StoppedSuddenlyEvidenceTest {
-    private static final String EVIDENCE_ENV = "CHECKENGINE_EVIDENCE";
     private static final Pattern FIRST_TIME = Pattern.compile("^\\[(\\d{2}:\\d{2}:\\d{2})\\]");
 
     @TempDir
@@ -52,11 +50,7 @@ class StoppedSuddenlyEvidenceTest {
     }
 
     private static Path evidence(String folder) {
-        String set = System.getenv(EVIDENCE_ENV);
-        Assumptions.assumeTrue(set != null && !set.isBlank(), EVIDENCE_ENV + " is not set: real logs not checked");
-        Path dir = Path.of(set).resolve(folder);
-        Assumptions.assumeTrue(Files.isDirectory(dir), "no folder " + folder + " in the evidence folder: not checked");
-        return dir;
+        return checkengine.core.TestFolders.evidence(folder);
     }
 
     private Path ce() {

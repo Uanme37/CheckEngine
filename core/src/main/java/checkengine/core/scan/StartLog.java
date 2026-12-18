@@ -128,32 +128,58 @@ public final class StartLog {
      * not a crash and gets no lamp: it has its own row.
      */
     public static List<Lamp> lamps(Path checkEngineFolder, List<LaunchHistory.Launch> history, int max) {
+        return boxes(checkEngineFolder, history, max).stream().map(Box::lamp).toList();
+    }
+
+    /**
+     * One start as a box on the Health tab: its lamp, when it began, how long it took to the title (-1 when it
+     * never got there). For the hover tip (0.31).
+     */
+    public record Box(Lamp lamp, long at, long ms) {
+        /** "15 Dec 19:17, started in 1:37", "15 Dec 18:58, failed before the title" */
+        public String tip() {
+            String when = at < 100_000 ? "Start" // an old entry without a readable time
+                    : java.time.format.DateTimeFormatter.ofPattern("d MMM HH:mm", java.util.Locale.ENGLISH)
+                            .format(LocalDateTime.ofInstant(Instant.ofEpochMilli(at), ZoneId.systemDefault()));
+            if (ms < 0) return when + ", failed before the title";
+            String took = String.format("%d:%02d", ms / 60_000, (ms % 60_000) / 1000);
+            return switch (lamp) {
+                case WORKED -> when + ", started in " + took;
+                case SLOWER -> when + ", started in " + took + ", slower than usual";
+                case CRASHED -> when + ", started in " + took + ", crashed later";
+            };
+        }
+    }
+
+    /** As {@link #lamps}, with when each start began and how long it took. */
+    public static List<Box> boxes(Path checkEngineFolder, List<LaunchHistory.Launch> history, int max) {
         long usual = LaunchHistory.usual(history);
-        TreeMap<Long, Lamp> byTime = new TreeMap<>();
+        TreeMap<Long, Box> byTime = new TreeMap<>();
         for (int i = 0; i < history.size(); i++) {
             long at = millis(history.get(i).when());
             if (at < 0) at = i; // an old entry without a readable time keeps its place in front
             while (byTime.containsKey(at)) at++;
-            byTime.put(at, LaunchHistory.clearlySlower(history.get(i).ms(), usual) ? Lamp.SLOWER : Lamp.WORKED);
+            long ms = history.get(i).ms();
+            byTime.put(at, new Box(LaunchHistory.clearlySlower(ms, usual) ? Lamp.SLOWER : Lamp.WORKED, at, ms));
         }
         LaunchRecord.Launch current = LaunchRecord.current(checkEngineFolder);
         List<Entry> log = load(checkEngineFolder);
-        TreeMap<Long, Lamp> failed = new TreeMap<>();
+        TreeMap<Long, Box> failed = new TreeMap<>();
         for (int i = 0; i < log.size(); i++) {
             Entry e = log.get(i);
-            if (e.end() == End.FAILED) failed.put(e.started(), Lamp.CRASHED);
+            if (e.end() == End.FAILED) failed.put(e.started(), new Box(Lamp.CRASHED, e.started(), -1));
             if (e.end() != End.CRASHED) continue;
             // its own lamp is the first one after it began and before the next launch began; the history only has minutes
             long next = i + 1 < log.size() ? log.get(i + 1).started() : current == null ? Long.MAX_VALUE : current.started();
             Long own = byTime.ceilingKey(e.started() - e.started() % 60_000);
-            if (own != null && own <= next) byTime.put(own, Lamp.CRASHED);
-            else failed.put(e.started(), Lamp.CRASHED);
+            if (own != null && own <= next) byTime.put(own, new Box(Lamp.CRASHED, byTime.get(own).at(), byTime.get(own).ms()));
+            else failed.put(e.started(), new Box(Lamp.CRASHED, e.started(), -1));
         }
-        failed.forEach((at, lamp) -> {
+        failed.forEach((at, box) -> {
             while (byTime.containsKey(at)) at++;
-            byTime.put(at, lamp);
+            byTime.put(at, box);
         });
-        List<Lamp> all = new ArrayList<>(byTime.values());
+        List<Box> all = new ArrayList<>(byTime.values());
         return all.subList(Math.max(0, all.size() - max), all.size());
     }
 

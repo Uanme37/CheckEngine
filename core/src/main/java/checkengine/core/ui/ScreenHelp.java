@@ -158,6 +158,11 @@ public final class ScreenHelp {
         String text = SCREENS.get(place + "/" + tab);
         if (text == null) text = SCREENS.get(place);
         if (!misfireOn && "Find the Bad Mod".equals(place)) text = MISFIRE_OFF;
+        // no Go back in this launcher (0.31): the tab says so
+        String locked = checkengine.core.scan.Launcher.lockedLine();
+        if (locked != null && "Modpack Health/Go back".equals(place + "/" + tab)) {
+            text = "What changed since the modpack last worked. " + locked;
+        }
         out.add(text != null ? text : "This is a Check Engine screen. It says what Check Engine found and what you can do "
                 + "about it.");
         String meaning = code == null ? null : CODES.get(code);

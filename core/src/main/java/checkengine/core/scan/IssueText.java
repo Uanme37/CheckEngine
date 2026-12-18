@@ -23,6 +23,10 @@ public final class IssueText {
 
     /** Something that stops the pack from loading: what, why, and the fix. */
     public static String problem(Finding f) {
+        return checkengine.core.ui.Marks.plain(problemText(f)); // Never a mark: what leaves Check Engine names mods plainly (0.31).
+    }
+
+    private static String problemText(Finding f) {
         return "§c§lCheck Engine:§r §e" + f.title() + "§r\n" + f.detail() + "\n§aFix:§r " + f.fix();
     }
 
@@ -55,6 +59,10 @@ public final class IssueText {
 
     /** A warning that might explain a failure: kept short, the report file has the details. */
     public static String clue(Finding f) {
+        return checkengine.core.ui.Marks.plain(clueText(f)); // Never a mark: what leaves Check Engine names mods plainly (0.31).
+    }
+
+    private static String clueText(Finding f) {
         // The list of changes is the clue itself, so it's shown in full.
         String what = f.code().equals(Changes.CODE) ? f.detail() + "\n" : "";
         return "§6Check Engine clue:§r §e" + f.title() + "§r\n" + what + "§aFix:§r " + f.fix();

@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,18 +29,13 @@ import org.junit.jupiter.api.io.TempDir;
  * and the right one found by the launch's start time.
  */
 class NoReportEvidenceTest {
-    private static final String EVIDENCE_ENV = "CHECKENGINE_EVIDENCE";
     private static final Pattern FIRST_TIME = Pattern.compile("^\\[(\\d{2}:\\d{2}:\\d{2})\\]");
 
     @TempDir
     Path game;
 
     private static Path evidence(String folder) {
-        String set = System.getenv(EVIDENCE_ENV);
-        Assumptions.assumeTrue(set != null && !set.isBlank(), EVIDENCE_ENV + " is not set: real logs not checked");
-        Path dir = Path.of(set).resolve(folder);
-        Assumptions.assumeTrue(Files.isDirectory(dir), "no folder " + folder + " in the evidence folder: not checked");
-        return dir;
+        return checkengine.core.TestFolders.evidence(folder);
     }
 
     /** Copies every log of {@code folder} into a game's logs folder, as the game leaves them. */

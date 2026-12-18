@@ -126,6 +126,16 @@ public final class ClientEvents {
     }
 
     private static void opening(ScreenEvent.Opening event) {
+        // Joining a server: Check Engine stays out of the way while the game connects (0.30.1). The progress screen and
+        // the "Connecting" screen are handled first and alone, before any other check: on Forge 1.20.1, running the
+        // checks below on these two screens made direct joins hang at "Timed out" far more often (2026-12-18 join tests).
+        Screen opens = event.getNewScreen();
+        if (opens instanceof net.minecraft.client.gui.screens.ProgressScreen) return;
+        if (opens instanceof net.minecraft.client.gui.screens.ConnectScreen) {
+            checkengine.core.scan.WorldSteps.joiningServer(); // busy on purpose until the player is in (0.28)
+            if (StartupTimer.loaded()) StartupTimer.finish(false, false);
+            return;
+        }
         // During a Misfire round, the loader's warnings screen only lists what the test switched off.
         if (StripMineScreens.skipWarnings(event.getNewScreen())) {
             event.setCanceled(true);
@@ -155,6 +165,11 @@ public final class ClientEvents {
         if (joining(event.getNewScreen())) {
             checkengine.core.scan.WorldSteps.joining(); // busy on purpose until the player is in (0.28)
             if (StartupTimer.loaded()) StartupTimer.finish(false, false);
+        }
+        // A server join that never got in is over once the title screen or the server list is back (0.31)
+        if (event.getNewScreen() instanceof TitleScreen
+                || event.getNewScreen() instanceof net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen) {
+            checkengine.core.scan.WorldSteps.backAtTitle(BootCheck.outputFolder());
         }
         if (!(event.getNewScreen() instanceof TitleScreen title)) return;
         watchMainThread(); // does nothing the second time

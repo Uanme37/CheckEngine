@@ -14,6 +14,9 @@ public final class Card {
     }
 
     /** One piece of a body, top to bottom. */
+    /** The id of a part that only has a hover tip (see {@link Laid#tips()}). */
+    public static final String TIP = "tip:";
+
     public sealed interface Block permits Lamp, Para, Row, Heading, Divider, Gap, Lever, ListButton, Pair, Meter, Lamps, LampRow, Search, Table {
     }
 
@@ -70,8 +73,14 @@ public final class Card {
     public record Meter(int value, int marker, int max) implements Block {
     }
 
-    /** A label and a strip of small lamps after it (the last launches, oldest first). */
-    public record Lamps(String label, List<LampKind> lamps) implements Block {
+    /**
+     * A label and a strip of small lamps after it (the last launches, oldest first). {@code tips}: one hover tip per
+     * lamp (when that start was, how long it took), or null.
+     */
+    public record Lamps(String label, List<LampKind> lamps, List<String> tips) implements Block {
+        public Lamps(String label, List<LampKind> lamps) {
+            this(label, lamps, null);
+        }
     }
 
     /** A lamp with text that you can click, with ">" at its right end; {@code parts} as in {@link Para}. */
@@ -136,7 +145,9 @@ public final class Card {
 
     /** A screen laid out for one screen size and scroll position. */
     /** @param ink every line of text and every lamp as drawn, as far as it shows (for hover tips to keep clear of) */
-    public record Laid(Spec spec, Rect card, Kit.Body body, Kit.Bar bar, List<Hit> hits, String dropped, List<Rect> ink) {
+    /** @param tips parts with a hover tip that are not clickable (a start's lamp): {@code says} is the tip */
+    public record Laid(Spec spec, Rect card, Kit.Body body, Kit.Bar bar, List<Hit> hits, String dropped, List<Rect> ink,
+                       List<Hit> tips) {
         public Hit hit(String id) {
             return hits.stream().filter(h -> h.id().equals(id)).findFirst().orElse(null);
         }
@@ -183,6 +194,8 @@ public final class Card {
 
     /** The hover tip of {@code hit}: by {@link Kit#tip(Canvas, String, Rect, Rect, List, List)} inside {@code area}. */
     public static Kit.Tip tip(Canvas c, String text, Laid laid, Hit hit, Rect area) {
+        // a start's box: the tip sits right on the box hovered, even over text (0.31 round)
+        if (laid.tips().contains(hit)) return Kit.onBox(c, text, hit.box(), area);
         return Kit.tip(c, text, hit.box(), area, laid.buttonsOtherThan(hit), laid.textOutside(hit));
     }
 
@@ -250,8 +263,11 @@ public final class Card {
                     y += 13;
                     lx = x;
                 }
-                for (LampKind k : l.lamps()) {
-                    lamp(c, k, lx, y);
+                for (int i = 0; i < l.lamps().size(); i++) {
+                    lamp(c, l.lamps().get(i), lx, y);
+                    if (hits != null && l.tips() != null && i < l.tips().size()) {
+                        hits.add(new Hit(TIP + i, new Rect(lx, y, 14, 14), within, l.tips().get(i)));
+                    }
                     lx += 16;
                 }
                 y += 14;
@@ -345,7 +361,7 @@ public final class Card {
     /** The words of {@code parts} (String, colour, String, colour...) in one piece, for the narrator. */
     private static String says(Object[] parts) {
         StringBuilder sb = new StringBuilder();
-        for (Object o : parts) if (o instanceof String s) sb.append(s.replace('\n', ' '));
+        for (Object o : parts) if (o instanceof String s) sb.append(checkengine.core.ui.Marks.plain(s).replace('\n', ' '));
         return sb.toString();
     }
 
@@ -389,6 +405,9 @@ public final class Card {
             for (int i = 0; i < labels.size(); i++) hits.add(new Hit("tab:" + i, row.boxes().get(i), null, labels.get(i).label()));
         }
         blocks(m, blocks, body.box().x(), body.top(), body.box().w(), body.box(), hits, null);
+        // hover tips only, never clickable: kept apart so the clickable parts stay in step with the screen's buttons
+        List<Hit> tips = new ArrayList<>(hits.stream().filter(h -> h.id().startsWith(TIP)).toList());
+        hits.removeAll(tips);
         Bar bs = spec.bar();
         String droppable = bs.droppableId() == null ? null : bs.right().stream().filter(b -> b.id().equals(bs.droppableId()))
                 .map(Button::label).findFirst().orElse(null);
@@ -400,7 +419,7 @@ public final class Card {
             String id = all.stream().filter(x -> x.label().equals(b.label())).map(Button::id).findFirst().orElse(b.label());
             hits.add(new Hit(id, b.box(), null, b.label()));
         }
-        Laid laid = new Laid(spec, card, body, bar, hits, bar.dropped() == null ? null : bs.droppableId(), new ArrayList<>());
+        Laid laid = new Laid(spec, card, body, bar, hits, bar.dropped() == null ? null : bs.droppableId(), new ArrayList<>(), tips);
         draw(new Inking(c, laid.ink()), laid, null);
         return laid;
     }

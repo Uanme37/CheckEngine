@@ -38,7 +38,7 @@ final class ReportScreen {
         ReportSections.Parsed report = ReportSections.parse(text);
         List<Block> body = new ArrayList<>();
         // names for reading only: the text file keeps the IDs, which is what a modpack maker searches for
-        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(BootCheck.ready());
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(BootCheck.ready()).onScreen();
         boolean problems = false;
         boolean warnings = false;
         for (ReportSections.Block b : report.blocks()) {

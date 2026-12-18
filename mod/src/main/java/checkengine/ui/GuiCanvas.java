@@ -21,12 +21,14 @@ public final class GuiCanvas implements Canvas {
 
     @Override
     public void text(String text, int x, int y, int rgb) {
+        // a marked mod name: drawn in blue, the marks never as letters (0.31)
+        if (checkengine.core.ui.Marks.draw(text, x, y, rgb, this::text, font::width)) return;
         g.drawString(font, text, x, y, 0xFF000000 | rgb, false);
     }
 
     @Override
     public int width(String text) {
-        return font.width(text);
+        return font.width(checkengine.core.ui.Marks.plain(text));
     }
 
     @Override
@@ -52,7 +54,7 @@ public final class GuiCanvas implements Canvas {
 
             @Override
             public int width(String text) {
-                return font.width(text);
+                return font.width(checkengine.core.ui.Marks.plain(text));
             }
 
             @Override

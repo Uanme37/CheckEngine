@@ -193,9 +193,14 @@ public final class Kit {
     // ---- tabs ----
 
     /** A tab: its words and, when not null, the small amber number after them. */
-    public record TabLabel(String label, String badge) {
+    /** A tab's name and its count; the count is amber, or red when what it counts holds a problem (0.31). */
+    public record TabLabel(String label, String badge, int badgeColor) {
         public TabLabel(String label) {
             this(label, null);
+        }
+
+        public TabLabel(String label, String badge) {
+            this(label, badge, AMBER);
         }
     }
 
@@ -246,7 +251,7 @@ public final class Kit {
                 rect(c, b.x + 1, b.y + 1, b.w - 2, TAB_H - 2, RECESS);
             }
             c.text(t.label, b.x + row.padding, b.y + 4, i == open ? TEXT : MUTED);
-            if (t.badge != null) c.text(t.badge, b.x + row.padding + c.width(t.label) + 4, b.y + 4, AMBER);
+            if (t.badge != null) c.text(t.badge, b.x + row.padding + c.width(t.label) + 4, b.y + 4, t.badgeColor);
         }
         return row;
     }
@@ -258,6 +263,7 @@ public final class Kit {
      * cut at the line's end. Returns the y under the last line, so the next part can go there.
      */
     public static int text(Canvas c, int x, int y, int maxWidth, Object... parts) {
+        parts = checkengine.core.ui.Marks.parts(parts); // marked mod names: parts of their own, in blue (0.31)
         int cx = x, space = c.width("a a") - 2 * c.width("a");
         for (int i = 0; i + 1 < parts.length; i += 2) {
             String s = (String) parts[i];
@@ -390,6 +396,14 @@ public final class Kit {
             }
             if (!any && above < minY && below > maxY) return null;
         }
+    }
+
+    /**
+     * A tip right on a small box (a start's box on the Health tab): centred just above it, below it when there's no
+     * room above; it may cover text, since the eye is on the box. Button tips keep the rule of {@link #tip}.
+     */
+    public static Tip onBox(Canvas c, String text, Rect box, Rect area) {
+        return plain(c, text, box, area);
     }
 
     private static Tip plain(Canvas c, String text, Rect anchor, Rect area) {

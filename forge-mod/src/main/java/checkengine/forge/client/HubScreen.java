@@ -52,7 +52,7 @@ final class HubScreen {
                         checkengine.core.crash.NoReportStop.Shown stop,
                         checkengine.core.crash.StoppedSuddenly.Stop sudden,
                         List<checkengine.core.crash.StoppedSuddenly.Stop> stops,
-                        List<checkengine.core.scan.StartLog.Lamp> lamps) {
+                        List<checkengine.core.scan.StartLog.Box> lamps) {
         /** Still there and not hidden with Don't show again: what the Health tab and the tab's number count. */
         List<WarningLog.Entry> openWarnings() {
             return warnings.stream().filter(e -> e.stillThere() && !hidden.contains(e.key())).toList();
@@ -64,7 +64,7 @@ final class HubScreen {
 
         boolean canGoBack() {
             // after a Go back: only when something new changed since (the plan still sees what that one undoes)
-            return plan != null && !plan.isEmpty() && newSinceGoBack;
+            return plan != null && !plan.isEmpty() && newSinceGoBack && checkengine.core.scan.Launcher.jarsAllowed();
         }
     }
 
@@ -129,7 +129,7 @@ final class HubScreen {
                 plan == null && checkengine.core.strip.GoBackPlans.working(), GoBack.done(ce) ? GoBack.undoSummary(ce) : null,
                 WarningLog.entries(ce), crash, CrashDoctor.crashedSinceItWorked(game, ce), CrashDoctor.startedFineSince(ce, crash), list, report != null, rows.size(),
                 // a mod that crashed the game and is gone now is called what the crash report calls it
-                ModNames.of(report).rememberingNames(crash == null ? null : crash.reportNames()).remembering(report == null ? null : report.changes()), checkengine.core.scan.PackInfo.load(game).headlineName(),
+                ModNames.of(report).rememberingNames(crash == null ? null : crash.reportNames()).remembering(report == null ? null : report.changes()).onScreen(), checkengine.core.scan.PackInfo.load(game).headlineName(),
                 // the title screen button's own state: the header lamp is worked out from the same thing
                 TitleButtons.state(false),
                 report == null ? java.util.Set.of() : new java.util.HashSet<>(checkengine.core.scan.Quiet.hiddenKeys(ce,
@@ -141,7 +141,7 @@ final class HubScreen {
                 // the launch before this one stopped suddenly (0.28). Not part of stepping aside for another crash
                 // helper: no crash report exists, so nothing else explains it.
                 sudden, checkengine.core.crash.StoppedSuddenly.history(ce),
-                checkengine.core.scan.StartLog.lamps(ce, launches, 10));
+                checkengine.core.scan.StartLog.boxes(ce, launches, 10));
     }
 
     // ---- the screen ----
@@ -173,7 +173,10 @@ final class HubScreen {
         tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.health.tab.health")), tab == HEALTH ? health(d) : List.of()));
         tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.health.tab.mods")), tab == MODS ? mods(d, query) : List.of()));
         tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.crash.go_back")), tab == GO_BACK ? goBack(d) : List.of()));
-        tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.warnings.name"), open > 0 ? Long.toString(open) : null),
+        // the count is red when a problem is among them, as its lamp on the Health tab (0.31: it stayed amber)
+        boolean problemOpen = d.openWarnings().stream().anyMatch(e -> e.severity() == checkengine.core.scan.Finding.Severity.ERROR);
+        tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.warnings.name"), open > 0 ? Long.toString(open) : null,
+                problemOpen ? Kit.RED : Kit.AMBER),
                 tab == WARNINGS ? warnings(d) : List.of()));
         // Last crash only when there is one: an empty tab is one tab too many on a narrow screen
         if (d.crash() != null || d.stop() != null || d.sudden() != null) tabs.add(new Card.Tab(new Kit.TabLabel(tr("checkengine.health.tab.crash")),
@@ -220,15 +223,17 @@ final class HubScreen {
             // one lamp per start, oldest first: amber for one clearly slower than usual, a red X for one that crashed
             // (0.30). With no crash among them they are all good starts, and the row says so.
             List<Card.LampKind> lamps = new ArrayList<>();
-            for (checkengine.core.scan.StartLog.Lamp l : d.lamps()) {
-                lamps.add(switch (l) {
+            List<String> tips = new ArrayList<>();
+            for (checkengine.core.scan.StartLog.Box box : d.lamps()) {
+                tips.add(box.tip());
+                lamps.add(switch (box.lamp()) {
                     case CRASHED -> Card.LampKind.CRASHED;
                     case SLOWER -> Card.LampKind.WARNING;
                     case WORKED -> Card.LampKind.WORKED;
                 });
             }
             out.add(new Card.Lamps(lamps.contains(Card.LampKind.CRASHED) ? tr("checkengine.health.starts", lamps.size())
-                    : lamps.size() == 1 ? tr("checkengine.health.launch") : tr("checkengine.health.launches", lamps.size()), lamps));
+                    : lamps.size() == 1 ? tr("checkengine.health.launch") : tr("checkengine.health.launches", lamps.size()), lamps, tips));
         }
         // The game stopped suddenly (0.28): one line per stop on record, newest first. They stay.
         if (!d.stops().isEmpty()) {
@@ -301,6 +306,20 @@ final class HubScreen {
 
     private static List<Block> goBack(Data d) {
         List<Block> out = new ArrayList<>();
+        // a launcher Check Engine may not switch mods in: one line instead of Go back (0.31)
+        String locked = checkengine.core.scan.Launcher.lockedLine();
+        if (locked != null) {
+            out.add(new Card.Para(locked, Kit.MUTED));
+            // undoing what Check Engine changed earlier is always offered, with one line saying so
+            if (d.undo() != null) {
+                out.add(new Card.Gap(5));
+                out.add(new Card.Divider());
+                out.add(new Card.Gap(4));
+                out.add(new Card.Para(tr("checkengine.health.goback.went_back", d.undo()), Kit.TEXT));
+                out.add(new Card.Para(checkengine.core.scan.Launcher.undoLine(), Kit.MUTED));
+            }
+            return out;
+        }
         GoBack.Plan plan = d.plan();
         if (d.planWorking()) {
             out.add(new Card.Para(tr("checkengine.health.goback.checking"), Kit.MUTED));
@@ -398,7 +417,10 @@ final class HubScreen {
             if (crash == null) return out;
             out.add(new Card.Gap(8));
         }
-        out.add(new Card.Lamp(Card.LampKind.CRASHED, checkengine.core.ui.Answer.sentence(crash.main(d.names()).title(), null), Kit.TEXT, // no mod ID on screen, like Crash Help (2026-12-02)
+        // the blamed mod in blue, as on Crash Help (0.31: it was white)
+        String head = crash.headline();
+        String blamed = head == null ? null : d.names().text(head, List.of(head), false);
+        out.add(new Card.Lamp(Card.LampKind.CRASHED, checkengine.core.ui.Answer.marked(checkengine.core.ui.Answer.sentence(crash.main(d.names()).title(), null), blamed), Kit.TEXT, // no mod ID on screen, like Crash Help (2026-12-02)
                 "\n" + (d.crashFineSince() ? tr("checkengine.health.crash.since", checkengine.core.ui.UiText.date(crash.when()))
                         : checkengine.core.ui.UiText.date(crash.when())), Kit.MUTED)); // older than the last good start: said honestly (2026-12-01)
         out.add(new Card.Gap(4));
@@ -409,9 +431,11 @@ final class HubScreen {
     /** "?": what this screen is, in plain words. */
     private static Screen help(Screen back) {
         List<Block> body = new ArrayList<>();
+        // line 4 is Go back: in a launcher without it, one line instead (0.31)
+        String locked = checkengine.core.scan.Launcher.lockedLine();
         for (int i = 1; i <= 5; i++) {
             if (i > 1) body.add(new Card.Gap(4));
-            body.add(new Card.Para(tr("checkengine.health.help." + i), i == 1 ? Kit.TEXT : Kit.MUTED));
+            body.add(new Card.Para(locked != null && i == 4 ? locked : tr("checkengine.health.help." + i), i == 1 ? Kit.TEXT : Kit.MUTED));
         }
         return CardScreen.page(Kit.Icon.QUESTION, tr("checkengine.health.help.name"), tr("checkengine.health.help.sub"),
                 Kit.MUTED, body, List.of(), false, List.of(new Card.Button("close", tr("checkengine.screen.done"))),

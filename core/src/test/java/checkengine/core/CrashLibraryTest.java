@@ -10,7 +10,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -24,18 +23,15 @@ class CrashLibraryTest {
     /** How many reports may end in "couldn't tell which mod" (2026-10-14: 132 of 400). Lower it as rules improve. */
     private static final double MAX_UNCLEAR_SHARE = 0.34;
     /** Where the library is on this machine; set outside the repo, so no folder path is ever committed. */
-    private static final String LIBRARY_ENV = "CHECKENGINE_CRASH_LIBRARY";
 
     @Test
     void crashDoctorReadsTheWholeLibrary() throws Exception {
-        String set = System.getenv(LIBRARY_ENV);
-        Path library = set != null && !set.isBlank() ? Path.of(set.strip()) : Path.of("..", "crash-library");
-        Assumptions.assumeTrue(Files.isDirectory(library), "no crash library on this machine (" + LIBRARY_ENV + ")");
+        Path library = TestFolders.crashLibrary();
         List<Path> reports;
         try (Stream<Path> files = Files.walk(library)) {
             reports = files.filter(p -> p.toString().endsWith(".txt")).toList();
         }
-        Assumptions.assumeTrue(reports.size() >= 50, "library too small to judge");
+        TestFolders.need(reports.size() >= 50, "crash library too small to judge: " + reports.size() + " reports");
         int unclear = 0;
         List<String> unreadable = new ArrayList<>();
         for (Path p : reports) {

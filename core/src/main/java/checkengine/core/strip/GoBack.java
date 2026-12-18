@@ -357,6 +357,20 @@ public final class GoBack {
         return plan != null && !plan.off().isEmpty();
     }
 
+    /**
+     * Whether Put it back would move an old version Go back placed into the kept copies (0.31): only then does the page
+     * say "the old versions go back into Check Engine's kept copies". Mods Go back only switched back on are not old
+     * versions.
+     */
+    public static boolean putBackMovesOldVersions(Path checkEngineFolder) {
+        Path gameDir = gameOf(checkEngineFolder);
+        PutBackPlan plan = putBackPlan(gameDir, checkEngineFolder);
+        Properties p = load(checkEngineFolder.resolve(FILE));
+        if (plan == null || p == null) return false;
+        for (String f : names(gameDir.resolve("mods"), p.getProperty("in"))) if (plan.off().contains(f)) return true;
+        return false;
+    }
+
     /** Properties written to a temporary file first, then moved over the real one in one step. */
     static void store(Path file, Properties p) throws IOException {
         Files.createDirectories(file.getParent());
@@ -653,7 +667,7 @@ public final class GoBack {
      * ready." Null when no mod changed, or when Go back couldn't undo any of it. Reads the jars: off the game's thread.
      */
     public static String readyLine(Path gameDir, Path checkEngineFolder, Changes changes) {
-        if (changes == null) return null;
+        if (changes == null || !checkengine.core.scan.Launcher.jarsAllowed()) return null; // no Go back in this launcher (0.31)
         long n = changes.changes().stream().filter(c -> c.type() != Changes.Type.CONFIG && !c.id().equals("minecraft")
                 && !c.id().equals("loader") && !c.id().equals("checkengine")).count();
         if (n == 0) return null;

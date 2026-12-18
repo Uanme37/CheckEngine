@@ -36,11 +36,25 @@ class WindowPicturesTest {
     private static final PackInfo PACK = new PackInfo("Demo Realms", null);
     private static final int[][] SCREENS = {{1280, 720}, {1920, 1080}, {2560, 1440}};
 
-    /** A Minecraft file on this PC that has the game's letters (CE_MC_JAR, else CurseForge's Install folder), or null. */
+    /**
+     * A Minecraft file on this PC that has the game's letters: one in a launcher's folders ({@link #launcherJar}), else
+     * the one the build downloaded into Gradle's cache; or null.
+     */
     static Path minecraftJar() {
+        Path inLauncher = launcherJar();
+        if (inLauncher != null) return inLauncher;
+        for (Path p : checkengine.core.TestFolders.minecraftJarTries()) {
+            if (Files.isRegularFile(p) && GameLetters.load(p, Letters.plain(1)) != null) return p;
+        }
+        return null;
+    }
+
+    /** Only a Minecraft file in a launcher's own folders (CE_MC_JAR, minecraft_jar=, CurseForge's Install folder), or null. */
+    static Path launcherJar() {
         java.util.List<Path> tries = new java.util.ArrayList<>();
         String env = System.getenv("CE_MC_JAR");
         if (env != null) tries.add(Path.of(env));
+        tries.addAll(checkengine.core.TestFolders.minecraftJarTries().subList(0, checkengine.core.TestFolders.minecraftJarTries().size() - 1));
         // the search looks beside the launcher's Instances folder, as it does for a real game folder
         tries.addAll(GameLetters.candidates(Path.of(System.getProperty("user.home"), "curseforge", "minecraft", "Instances", "none")));
         for (Path p : tries) if (Files.isRegularFile(p) && GameLetters.load(p, Letters.plain(1)) != null) return p;
@@ -153,7 +167,7 @@ class WindowPicturesTest {
 
     @Test
     void theLettersAreSevenPixelCapitalsOnWholeSteps() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(minecraftJar() != null, "no Minecraft file with the game's letters on this PC");
+        checkengine.core.TestFolders.need(minecraftJar() != null, "no Minecraft file with the game's letters on this PC");
         for (int scale = 1; scale <= 4; scale++) {
             Letters l = gameLetters(scale);
             assertEquals(6, l.width("H"), "5 wide + 1 apart, as the game");
@@ -207,7 +221,7 @@ class WindowPicturesTest {
             } else {
                 assertTrue(none.note().startsWith("the game's own letters ("), none.note());
             }
-            Path jar = minecraftJar();
+            Path jar = launcherJar();
             if (jar != null) {
                 // the folder CurseForge gives a modpack: the game's files are in Install beside Instances
                 Popup.Chosen found = Popup.chooseLetters(jarsInstance(jar), 2);

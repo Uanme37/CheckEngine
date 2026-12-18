@@ -56,7 +56,7 @@ class PrismKeepTest {
         jar(mods, "demomachines-1.2.jar", "machines");
         Path ce = game.resolve("checkengine");
         String note = KeptJars.keep(mods, ce, ce.resolve("pending"));
-        assertEquals("In Prism Launcher, Go back can't bring back an older version of an updated mod.", note);
+        assertEquals("In Prism Launcher, Go back can't bring back an older version of an updated mod, or a mod that was deleted.", note);
         assertFalse(Files.exists(ce.resolve("pending/lastgood/mods/demomachines-1.2.jar")), "no second name in Prism");
         assertTrue(Files.isRegularFile(ce.resolve("pending/lastgood/kept.properties")));
     }

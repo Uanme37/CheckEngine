@@ -144,7 +144,7 @@ final class WarningsScreen {
                         : tr("checkengine.settings.hidden.many", keys.size()), tr("checkengine.settings.show_all")));
             } else {
                 // Names instead of IDs, for reading only: what is saved is the key
-                ModNames names = ModNames.of(BootCheck.ready());
+                ModNames names = ModNames.of(BootCheck.ready()).onScreen();
                 Map<String, String> titles = new HashMap<>();
                 for (Finding f : found) titles.put(f.key(), names.show(f, List.of()).title());
                 for (int i = 0; i < keys.size(); i++) {
@@ -171,6 +171,8 @@ final class WarningsScreen {
             body.add(new Card.Divider());
             body.add(new Card.Gap(3));
             body.add(new Card.ListButton("joinundo", tr("checkengine.settings.join_undo"), tr("checkengine.join.undo")));
+            String untested = checkengine.core.scan.Launcher.undoLine(); // an undo is offered on every launcher (0.31)
+            if (untested != null) body.add(new Card.Para(untested, Kit.MUTED));
         }
         String undo = GoBack.done(ce) ? GoBack.undoSummary(ce) : null;
         if (undo != null) {
@@ -178,6 +180,8 @@ final class WarningsScreen {
             body.add(new Card.Divider());
             body.add(new Card.Gap(3));
             body.add(new Card.Para(tr("checkengine.health.goback.went_back", undo), Kit.TEXT));
+            String untested = checkengine.core.scan.Launcher.undoLine();
+            if (untested != null) body.add(new Card.Para(untested, Kit.MUTED));
         }
         List<Card.Button> left = new ArrayList<>();
         if (!fromHealth) left.add(new Card.Button("health", tr("checkengine.settings.open_health")));
@@ -206,6 +210,8 @@ final class WarningsScreen {
         List<Block> body = new ArrayList<>();
         body.add(new Card.Heading(tr("checkengine.goback.what_changes")));
         body.add(new Card.Para(undo + ".", Kit.TEXT));
+        String untested = checkengine.core.scan.Launcher.undoLine(); // offered on every launcher (0.31)
+        if (untested != null) body.add(new Card.Para(untested, Kit.MUTED));
         // every mod it would move, by name, read from the mods folder as it is now: nothing is switched unseen
         for (String line : GoBack.putBackLines(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder())) {
             body.add(new Card.Para(checkengine.core.ui.ModLine.parts("", line, Kit.TEXT, Kit.NAME)));
@@ -214,8 +220,8 @@ final class WarningsScreen {
         body.add(new Card.Para(tr(GoBack.putBackAfterCrash(BootCheck.outputFolder()) ? "checkengine.settings.putback.what"
                 : "checkengine.settings.putback.what.no_crash"), Kit.MUTED));
         body.add(new Card.Gap(5));
-        // the .disabled words only when there are old versions to switch off again
-        body.add(new Card.Lamp(Card.LampKind.WORKED, tr(checkengine.core.strip.GoBack.putBackTurnsOff(BootCheck.outputFolder())
+        // the kept-copies words only when old versions Go back placed move there (0.31)
+        body.add(new Card.Lamp(Card.LampKind.WORKED, tr(checkengine.core.strip.GoBack.putBackMovesOldVersions(BootCheck.outputFolder())
                 ? "checkengine.settings.putback.safe" : "checkengine.settings.putback.safe.none"), Kit.TEXT));
         return CardScreen.page(Kit.Icon.AMBER_LAMP, tr("checkengine.settings.putback.name"), tr("checkengine.putback.sub"), Kit.MUTED,
                 body, List.of(new Card.Button("putback", tr("checkengine.goback.put_back"))), true,

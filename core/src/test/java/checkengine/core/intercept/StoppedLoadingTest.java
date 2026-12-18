@@ -146,7 +146,7 @@ class StoppedLoadingTest {
         Message m = LaunchIntercept.repeatCrash(game, ce(), pack(false));
         assertNotNull(m, "0.28: a stop while loading is said every time");
         assertEquals(Level.STOPPED, m.level());
-        assertTrue(m.toText().contains("stopped suddenly while loading"), m.toText());
+        assertTrue(m.toText().contains("stopped suddenly (started ") && m.toText().contains(") while loading"), m.toText());
         assertFalse(m.toText().contains("Demo Lib") || m.toText().contains("Demo Grease") || m.toText().contains("Demo Attributes"),
                 "no mod is named: " + m.toText());
         assertNull(m.stripMine(), "no search is offered");

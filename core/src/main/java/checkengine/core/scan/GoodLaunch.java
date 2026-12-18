@@ -47,8 +47,23 @@ public final class GoodLaunch {
      */
     public static final String CHANGED = "changed-on-disk.txt";
 
-    /** CHANGED_ON_DISK: a Check Engine action changed the modpack after the title screen saved it. */
-    public enum Result { NOTHING, WORKED, CRASHED, UNFINISHED, CHANGED_ON_DISK }
+    /**
+     * Clean starts in a world counted after a crash in a world, while the mods are still the ones that crashed (0.31):
+     * "&lt;newest crash file's time&gt;|&lt;count&gt;". A new crash starts the count again.
+     */
+    static final String CLEAN_AFTER_CRASH = "clean-after-crash.txt";
+
+    /**
+     * How many starts with the same mods as a crash in a world must get into a world and close normally, with no crash,
+     * before such a start counts as "last worked" (0.31: no red that never goes away).
+     */
+    public static final int CLEAN_STARTS_NEEDED = 2;
+
+    /**
+     * CHANGED_ON_DISK: a Check Engine action changed the modpack after the title screen saved it. HELD (0.31): it closed
+     * normally, but it had the same mods as a crash in a world and not enough clean starts in a world followed yet.
+     */
+    public enum Result { NOTHING, WORKED, CRASHED, UNFINISHED, CHANGED_ON_DISK, HELD }
 
     private GoodLaunch() {}
 
@@ -203,6 +218,10 @@ public final class GoodLaunch {
                 clear(pending);
                 return Result.UNFINISHED;
             }
+            if (heldBack(gameDir, checkEngineFolder, snapshot)) {
+                clear(pending);
+                return Result.HELD;
+            }
             LaunchRecord.Launch launch = LaunchRecord.previous(checkEngineFolder);
             // from the first moment of that launch: mods write their configs long before the title screen
             ConfigCheckpoint.countRewrites(gameDir, checkEngineFolder,
@@ -218,6 +237,44 @@ public final class GoodLaunch {
         } catch (IOException | RuntimeException e) {
             return Result.NOTHING; // tried again next start
         }
+    }
+
+    /**
+     * Whether a start that closed normally must still wait before it counts as "last worked" (0.31). Only when a crash in
+     * a world came after the last start that worked (crashed-launch.properties is newer) and this start had exactly the
+     * same mods (name, version and file of every mod): then the crash will likely come back. Such a start counts once
+     * {@link #CLEAN_STARTS_NEEDED} of them got into a world and closed normally with no crash; a start that never got
+     * into a world adds nothing. Every other start (the mods changed since the crash, e.g. Go back; or the crash came
+     * while loading) counts at once, as any start does.
+     */
+    static boolean heldBack(Path gameDir, Path checkEngineFolder, Path snapshot) throws IOException {
+        Path crashedFile = checkEngineFolder.resolve(CRASHED);
+        long crashedAt = PackSnapshot.startedAt(crashedFile);
+        long good = PackSnapshot.startedAt(checkEngineFolder.resolve(PackSnapshot.FILE));
+        Path count = checkEngineFolder.resolve(CLEAN_AFTER_CRASH);
+        if (crashedAt < 0 || crashedAt <= good) return false; // no crash in a world since it last worked
+        PackSnapshot crashed = PackSnapshot.load(checkEngineFolder, CRASHED);
+        PackSnapshot now = PackSnapshot.load(snapshot.getParent(), snapshot.getFileName().toString());
+        if (crashed == null || now == null || !crashed.mods().equals(now.mods())) {
+            Files.deleteIfExists(count);
+            return false; // the mods changed since that crash: this start is what worked
+        }
+        Path newest = CrashDoctor.newestCrashFile(gameDir);
+        String key = Long.toString(newest == null ? crashedAt : modified(newest));
+        int clean = 0;
+        try {
+            String[] p = Files.readString(count).strip().split("\\|");
+            if (p.length == 2 && p[0].equals(key)) clean = Integer.parseInt(p[1]);
+        } catch (IOException | RuntimeException e) {
+            clean = 0; // none counted yet
+        }
+        if (LaunchRecord.previousWasInWorld(checkEngineFolder)) clean++;
+        if (clean >= CLEAN_STARTS_NEEDED) {
+            Files.deleteIfExists(count);
+            return false;
+        }
+        Files.writeString(count, key + "|" + clean);
+        return true;
     }
 
     /** One exit note: when that game began and when it closed. */

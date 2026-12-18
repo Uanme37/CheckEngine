@@ -34,11 +34,22 @@ public final class StoppedSuddenly {
 
     /**
      * @param started    when that launch began
-     * @param where      {@link LaunchRecord#LOADING}, TITLE, WORLD or SAVING: where it was when last written down
+     * @param where      {@link LaunchRecord#LOADING}, TITLE, JOINING, WORLD or SAVING: where it was when last written down
      * @param frozenMs   how long the main thread had not answered at the last sign of life; 0 when it did answer, or
      *                   when that isn't known
+     * @param alive      that launch's last still-alive time (written about once a minute), so about when it stopped;
+     *                   0 when there is none from that launch (0.31)
      */
-    public record Stop(long started, String where, long frozenMs) {
+    public record Stop(long started, String where, long frozenMs, long alive) {
+        public Stop(long started, String where, long frozenMs) {
+            this(started, where, frozenMs, 0);
+        }
+
+        /** About when it stopped, "2026-12-10T20:52"; null when not known. */
+        public String stoppedAround() {
+            return alive > 0 && alive >= started ? minute(alive) : null;
+        }
+
         /** The main thread had stopped answering before the end: it may have frozen first. */
         public boolean frozeFirst() {
             return frozenMs > 0;
@@ -106,7 +117,9 @@ public final class StoppedSuddenly {
             if (LaunchRecord.previousEnded(checkEngineFolder) >= previous.started()) return null;
             // 0.27: its log says which mod failed to load
             if (NoReportStop.lastLaunch(gameDir, checkEngineFolder) != null) return null;
-            Stop stop = new Stop(previous.started(), previous.now(), frozen(checkEngineFolder, previous.now()));
+            long alive = LaunchRecord.previousAlive(checkEngineFolder);
+            Stop stop = new Stop(previous.started(), previous.now(), frozen(checkEngineFolder, previous.now()),
+                    alive >= previous.started() ? alive : 0);
             remember(checkEngineFolder, stop);
             return stop;
         } catch (IOException | RuntimeException e) {
@@ -117,7 +130,8 @@ public final class StoppedSuddenly {
     /** How long the main thread had not answered when that launch was last alive; 0 when that is no freeze. */
     private static long frozen(Path checkEngineFolder, String where) {
         // busy on purpose there: a join and a closing save count nothing as missed, and loading is never asked
-        if (LaunchRecord.LOADING.equals(where) || LaunchRecord.SAVING.equals(where)) return 0;
+        if (LaunchRecord.LOADING.equals(where) || LaunchRecord.SAVING.equals(where)
+                || LaunchRecord.JOINING.equals(where)) return 0;
         if (LaunchRecord.previousMissed(checkEngineFolder) < MainThreadCheck.FROZE_AFTER) return 0;
         long answered = LaunchRecord.previousAnswered(checkEngineFolder);
         long alive = LaunchRecord.previousAlive(checkEngineFolder);
@@ -134,7 +148,7 @@ public final class StoppedSuddenly {
                 String[] p = line.strip().split("\\|");
                 if (p.length < 3) continue;
                 try {
-                    out.add(new Stop(Long.parseLong(p[0]), p[1], Long.parseLong(p[2])));
+                    out.add(new Stop(Long.parseLong(p[0]), p[1], Long.parseLong(p[2]), p.length > 3 ? Long.parseLong(p[3]) : 0));
                 } catch (RuntimeException ignored) {
                     // a line that can't be read is left out
                 }
@@ -152,7 +166,7 @@ public final class StoppedSuddenly {
             all.add(stop);
             StringBuilder sb = new StringBuilder();
             for (Stop s : all.subList(Math.max(0, all.size() - KEEP), all.size())) {
-                sb.append(s.started()).append('|').append(s.where()).append('|').append(s.frozenMs()).append('\n');
+                sb.append(s.started()).append('|').append(s.where()).append('|').append(s.frozenMs()).append('|').append(s.alive()).append('\n');
             }
             Files.writeString(checkEngineFolder.resolve(HISTORY), sb.toString(), StandardCharsets.UTF_8);
         } catch (IOException | RuntimeException ignored) {

@@ -64,6 +64,14 @@ public final class JoinMismatch {
      * @param loader     "NeoForge" or "Forge", for messages
      */
     public static List<Finding> explain(List<Failure> failures, Map<String, PlayerMod> playerMods, String loader) {
+        return explain(failures, playerMods, loader, false);
+    }
+
+    /**
+     * The same; with {@code onScreen} every mod name carries the blue-name mark (0.31). Only for the screen: the
+     * report file, the log and anything copied use the plain call.
+     */
+    public static List<Finding> explain(List<Failure> failures, Map<String, PlayerMod> playerMods, String loader, boolean onScreen) {
         // One finding per mod, even when it has several channels.
         Map<String, Failure> byMod = new LinkedHashMap<>();
         for (Failure f : failures) {
@@ -73,8 +81,8 @@ public final class JoinMismatch {
         }
 
         List<Finding> out = new ArrayList<>();
-        byMod.forEach((id, f) -> out.add(id.isEmpty() ? platform(loader) : explain(id, f, playerMods.get(id))));
-        out.sort(Comparator.comparing(Finding::severity).thenComparing(Finding::title));
+        byMod.forEach((id, f) -> out.add(id.isEmpty() ? platform(loader) : explain(id, f, playerMods.get(id), onScreen)));
+        out.sort(Comparator.comparing(Finding::severity).thenComparing(f -> checkengine.core.ui.Marks.plain(f.title())));
 
         long mods = out.stream().filter(f -> !f.code().equals(PLATFORM_MISMATCH) && !f.code().equals(OTHER)).count();
         if (mods >= PACK_VERSION_HINT) {
@@ -98,14 +106,16 @@ public final class JoinMismatch {
         };
     }
 
-    private static Finding explain(String id, Failure f, PlayerMod mine) {
-        String name = mine != null ? mine.name() : f.modName() != null && !f.modName().isBlank() ? f.modName() : ModNames.NONE.shown(id);
+    private static Finding explain(String id, Failure f, PlayerMod mine, boolean onScreen) {
+        String plain = mine != null ? mine.name() : f.modName() != null && !f.modName().isBlank() ? f.modName() : ModNames.NONE.shown(id);
+        // the id itself (a mod with no known name) stays plain: it's said as "a mod called ..." below
+        String name = onScreen && !plain.equals(id) ? checkengine.core.ui.Marks.name(plain) : plain;
         String serverHas = f.serverVersion() == null || f.serverVersion().isBlank() ? null : f.serverVersion();
         // The server has a channel we don't, but we do have the mod: it's a newer or older copy.
         Kind kind = f.kind() == Kind.MISSING_ON_PLAYER && mine != null ? Kind.DIFFERENT : f.kind();
         return switch (kind) {
             case MISSING_ON_PLAYER -> new Finding(Severity.ERROR, MISSING_ON_PLAYER, "You don't have: " + name,
-                    "The server runs " + (name.equals(id) ? "a mod called \"" + id + "\"" : name)
+                    "The server runs " + (plain.equals(id) ? "a mod called \"" + id + "\"" : name)
                             + (serverHas == null ? "" : " " + serverHas) + ", and it isn't in your game.",
                     "Install " + name + (serverHas == null ? " (the same version the server uses)" : " " + serverHas)
                             + ", or get the modpack version the server runs.",

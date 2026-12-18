@@ -171,6 +171,22 @@ public final class CrashDoctor {
         }
 
         /**
+         * Whether the mod the answer points at was added since the modpack last worked. Then the advice is to turn it
+         * off, not "try updating it first": a mod that was just put in is the change to undo (0.31 Prism round).
+         */
+        public boolean headlineJustAdded() {
+            String head = headline();
+            if (head == null || beforeInstall() || changes == null) return false;
+            for (Changes.Change c : changes.changes()) if (head.equals(c.id()) && c.type() == Changes.Type.ADDED) return true;
+            return false;
+        }
+
+        /** The fix as shown for this crash: "turn it off" for a mod that was just added, else the answer's own. */
+        public String fixShown(String fix) {
+            return headlineJustAdded() ? CrashTranslator.forJustAdded(fix) : fix;
+        }
+
+        /**
          * The suspects a screen still has to list under the answer: not the headline mod, and not a mod the answer's
          * sentence already names (by ID or by name).
          */

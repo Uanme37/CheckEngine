@@ -184,7 +184,7 @@ final class DatapackFailScreen {
     private static String modName(String id) {
         Report report = BootCheck.ready();
         // a mod taken out since the modpack last worked is called what its own jar called it
-        return checkengine.core.scan.ModNames.of(report).remembering(report == null ? null : report.changes()).shown(id);
+        return checkengine.core.scan.ModNames.of(report).remembering(report == null ? null : report.changes()).onScreen().shown(id);
     }
 
     private static String tr(String key, Object... args) {

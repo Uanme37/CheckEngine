@@ -60,13 +60,30 @@ public final class ModNames {
      */
     private final Map<String, String> remembered;
 
+    /** Whether names are marked to be drawn in blue: only for text that goes to a screen or the window (0.31). */
+    private final boolean marking;
+
     private ModNames(Map<String, String> installed) {
-        this(installed, Map.of());
+        this(installed, Map.of(), false);
     }
 
-    private ModNames(Map<String, String> installed, Map<String, String> remembered) {
+    private ModNames(Map<String, String> installed, Map<String, String> remembered, boolean marking) {
         this.installed = installed;
         this.remembered = remembered;
+        this.marking = marking;
+    }
+
+    /**
+     * These names, marked to be drawn in blue ({@link checkengine.core.ui.Marks}). Only for text built for a screen or
+     * the window: Copy for help, the help zip, logs and the command line use the unmarked names.
+     */
+    public ModNames onScreen() {
+        return new ModNames(installed, remembered, true);
+    }
+
+    /** A name as this text shows it: marked when it goes to a screen. */
+    private String put(String name) {
+        return marking ? checkengine.core.ui.Marks.name(name) : name;
     }
 
     /** These names, plus the jar's own name for every mod that changed since the modpack last worked. */
@@ -77,7 +94,7 @@ public final class ModNames {
             if (c.type() == Changes.Type.CONFIG || c.id() == null || c.name() == null || c.name().isBlank()) continue;
             if (!c.name().equals(c.id())) out.putIfAbsent(c.id(), c.name().strip());
         }
-        return new ModNames(installed, out);
+        return new ModNames(installed, out, marking);
     }
 
     /** These names, plus names for mods that aren't installed (id -> name, e.g. from a crash report's mod list). */
@@ -87,7 +104,7 @@ public final class ModNames {
         names.forEach((id, n) -> {
             if (id != null && n != null && !n.isBlank() && !n.equals(id)) out.putIfAbsent(id, n.strip());
         });
-        return new ModNames(installed, out);
+        return new ModNames(installed, out, marking);
     }
 
     /** A missing mod's name: its own jar's when one was seen before, else the built-in list's; null when unknown. */
@@ -134,7 +151,7 @@ public final class ModNames {
     /** The name a player reads for {@code id}, or the ID itself when there is none to swap in. */
     public String shown(String id) {
         String n = id == null ? null : name(id);
-        return n == null ? id : n;
+        return n == null ? id : put(n);
     }
 
     private boolean known(String id) {
@@ -192,10 +209,10 @@ public final class ModNames {
         String earlyLib = lib == null && early.find() && !installed.containsKey(early.group(1))
                 ? missingName(early.group(1)) : null;
         if (lib != null) {
-            title = MISSING + lib + " (" + m.group(1) + (m.group(3) != null ? ", " + m.group(3) : "") + ")";
+            title = MISSING + (withIds ? lib : put(lib)) + " (" + m.group(1) + (m.group(3) != null ? ", " + m.group(3) : "") + ")";
         } else if (earlyLib != null) {
             // the launch window's "balm is missing"
-            title = earlyLib + " (" + early.group(1) + ") is missing";
+            title = (withIds ? earlyLib : put(earlyLib)) + " (" + early.group(1) + ") is missing";
         } else {
             title = text(title, ids, withIds);
         }
@@ -218,7 +235,7 @@ public final class ModNames {
             if (bracketed) continue;
             // "demolib is the mod's ID": the sentence is about the ID itself
             if (text.startsWith(" is the mod's ID", m.end())) continue;
-            out.append(text, last, m.start()).append(withIds ? name + " (" + id + ")" : name);
+            out.append(text, last, m.start()).append(withIds ? name + " (" + id + ")" : put(name));
             last = m.end();
         }
         return last == 0 ? text : out.append(text.substring(last)).toString();

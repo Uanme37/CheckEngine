@@ -119,15 +119,23 @@ if /i not "%SHOW%"=="y" exit /b
 "%JAVA%" -jar "%JAR%" crash "%PACK%"
 echo.
 "%JAVA%" -jar "%JAR%" goback "%PACK%" list && goto dig
+rem a launcher Check Engine hasn't been tried in: no offer to switch mods, the tool says why (0.31)
+"%JAVA%" -jar "%JAR%" launcher "%PACK%" >nul || goto nofix
 set "UNDO="
 set /p "UNDO=Go back to when it worked? Nothing is deleted (y = mods and configs, m = mods only, n = no): "
 if /i "%UNDO%"=="y" "%JAVA%" -jar "%JAR%" goback "%PACK%" go & exit /b
 if /i "%UNDO%"=="m" "%JAVA%" -jar "%JAR%" goback "%PACK%" go-mods & exit /b
 echo.
 :dig
+"%JAVA%" -jar "%JAR%" launcher "%PACK%" >nul || goto nofix
 set "DIG="
 set /p "DIG=Not sure which mod causes it? Find the Bad Mod can find it, one launch per round (y/n): "
 if /i "%DIG%"=="y" "%JAVA%" -jar "%JAR%" findbadmod "%PACK%"
+exit /b
+
+:nofix
+echo.
+"%JAVA%" -jar "%JAR%" launcher "%PACK%"
 exit /b
 
 :putback

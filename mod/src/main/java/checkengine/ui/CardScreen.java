@@ -176,6 +176,16 @@ public class CardScreen extends KitScreen {
         // a bar button's tip: after a short rest of the mouse, at once when Tab reached it
         boolean onBar = hotIndex >= laid.hits().size() - laid.bar().buttons().size();
         String tip = hotIndex < 0 || !onBar ? null : tipFor(laid.hits().get(hotIndex).says());
+        Card.Hit tipHit = tip == null ? null : laid.hits().get(hotIndex);
+        // a start's lamp on the Health tab: when it was and how long it took (mouse only, nothing to click)
+        if (tip == null && hotIndex < 0) {
+            for (Card.Hit h : laid.tips()) {
+                if (h.box().has(mouseX, mouseY) && (h.within() == null || h.within().has(mouseX, mouseY))) {
+                    tip = h.says();
+                    tipHit = h;
+                }
+            }
+        }
         if (tip == null) {
             tipNow = null;
             return;
@@ -186,8 +196,7 @@ public class CardScreen extends KitScreen {
             tipSince = now;
         }
         if (focusedByKeys(hotIndex) || now - tipSince >= Kit.TIP_DELAY_MS) {
-            Card.Hit hit = laid.hits().get(hotIndex);
-            Kit.tip(c, Card.tip(c, tip, laid, hit, new Kit.Rect(0, 0, width, height)));
+            Kit.tip(c, Card.tip(c, tip, laid, tipHit, new Kit.Rect(0, 0, width, height)));
         }
     }
 

@@ -58,6 +58,10 @@ public class EarlyCheck implements IDependencyLocator {
             try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.holding("early check")) {
                 // The first moment of this launch (0.27): written down, and its end will be too, whatever happens next
                 checkengine.core.scan.LaunchRecord.begin(FMLPaths.GAMEDIR.get().resolve("checkengine"));
+                // which launcher runs this game decides which fixes may switch mods (0.31); a development game keeps them all
+                checkengine.core.scan.Launcher.decide(FMLPaths.GAMEDIR.get(), !net.neoforged.fml.loading.FMLLoader.getCurrent().isProduction());
+                // whether this modpack has Check Pack.bat: no sentence names it when it doesn't (0.31)
+                checkengine.core.ui.CheckPackBat.decide(FMLPaths.GAMEDIR.get());
                 checkengine.core.scan.GoodLaunch.hookSessionEnd(FMLPaths.GAMEDIR.get().resolve("checkengine"));
                 // the still-alive stamp (0.28): own thread, one small file every 60 s
                 checkengine.core.scan.AliveStamp.start(FMLPaths.GAMEDIR.get().resolve("checkengine"));

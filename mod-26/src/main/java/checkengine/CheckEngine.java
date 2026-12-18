@@ -38,6 +38,7 @@ public final class CheckEngine {
         // Mods > Check Engine > Config: the player's warnings switch
         if (net.neoforged.fml.loading.FMLEnvironment.getDist().isClient()) {
             checkengine.client.ClientEvents.configScreen(modContainer);
+            checkengine.core.scan.WorldSteps.watchJoins(BootCheck.outputFolder()); // resting until a join (0.31)
         }
         // Dedicated servers measure once they're up (players measure at the title screen, see ClientEvents).
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> {

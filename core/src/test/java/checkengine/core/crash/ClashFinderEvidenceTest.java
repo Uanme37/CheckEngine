@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21,10 +20,7 @@ class ClashFinderEvidenceTest {
 
     @Test
     void bothBrokenModsPointAtTheSameThirdOneAndNeverAtEachOther() throws Exception {
-        String set = System.getenv("CHECKENGINE_EVIDENCE");
-        Assumptions.assumeTrue(set != null && !set.isBlank(), "CHECKENGINE_EVIDENCE is not set: real jars not checked");
-        Path saved = Path.of(set).resolve("clash-jars-2026-12-14");
-        Assumptions.assumeTrue(Files.isDirectory(saved), "the three jars are not there: not checked");
+        Path saved = checkengine.core.TestFolders.evidence("clash-jars-2026-12-14");
         for (String jar : List.of("lodestone.jar", "tridot.jar")) Files.copy(saved.resolve(jar), mods.resolve(jar));
         String lodestone = line("lodestone.mixins.json", "common.ItemStackMixin", "lodestone$getTooltip");
         String tridot = line("tridot.mixins.json", "client.ItemStackMixin", "tridot$getTooltip");

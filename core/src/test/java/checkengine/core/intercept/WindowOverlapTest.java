@@ -103,7 +103,7 @@ class WindowOverlapTest {
     @Test
     void noPartOfAnyWindowPageRunsIntoAnotherWithTheGamesLetters() {
         Letters game = WindowPicturesTest.gameLetters(1);
-        org.junit.jupiter.api.Assumptions.assumeTrue(game != null, "no Minecraft file with the game's letters on this PC");
+        checkengine.core.TestFolders.need(game != null, "no Minecraft file with the game's letters on this PC");
         List<String> found = overlaps("the game's letters", game);
         assertTrue(found.isEmpty(), found.size() + " overlaps:\n" + String.join("\n", found));
     }

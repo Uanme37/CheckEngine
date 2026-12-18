@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,17 +26,12 @@ import org.junit.jupiter.api.io.TempDir;
  * mods folder is rebuilt from the saved list: one small jar per file, with the id, name and version saved then.
  */
 class ChangedSinceEvidenceTest {
-    private static final String EVIDENCE_ENV = "CHECKENGINE_EVIDENCE";
 
     @TempDir
     Path game;
 
     private static Path evidence(String folder) {
-        String set = System.getenv(EVIDENCE_ENV);
-        Assumptions.assumeTrue(set != null && !set.isBlank(), EVIDENCE_ENV + " is not set: real files not checked");
-        Path dir = Path.of(set).resolve(folder).resolve("checkengine");
-        Assumptions.assumeTrue(Files.isDirectory(dir), "no folder " + folder + " in the evidence folder: not checked");
-        return dir;
+        return checkengine.core.TestFolders.evidence(folder + "/checkengine");
     }
 
     private static List<String> lines(Changes c) {

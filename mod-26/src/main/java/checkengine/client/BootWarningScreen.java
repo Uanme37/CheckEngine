@@ -73,7 +73,7 @@ public final class BootWarningScreen extends CardScreen {
 
         List<Block> body = new ArrayList<>();
         // Names instead of IDs, for reading only: Don't show again saves the finding as it is, by its key
-        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(BootCheck.ready());
+        checkengine.core.scan.ModNames names = checkengine.core.scan.ModNames.of(BootCheck.ready()).onScreen();
         boolean both = bad && !warnings.isEmpty();
         if (both) body.add(new Card.Heading(counts.get(0)));
         add(body, problems, Card.LampKind.CRASHED, names);

@@ -37,6 +37,10 @@ public final class CrashHelp {
      * from the last launch that worked, saved in {@code checkEngineFolder}.
      */
     public static String message(LastCrash crash, Report report, String player, Path checkEngineFolder) {
+        return checkengine.core.ui.Marks.plain(build(crash, report, player, checkEngineFolder)); // Never a mark: what leaves Check Engine names mods plainly (0.31).
+    }
+
+    private static String build(LastCrash crash, Report report, String player, Path checkEngineFolder) {
         PackSnapshot saved = checkEngineFolder == null ? null : PackSnapshot.load(checkEngineFolder);
         List<String> keys = new ArrayList<>(crash.keyLines().stream().map(CrashLines.KeyLine::text).toList());
         List<String> changes = new ArrayList<>();
@@ -66,6 +70,11 @@ public final class CrashHelp {
      */
     public static String forScreen(String state, String code, List<String> lines, Report report, String player,
                                    Path checkEngineFolder) {
+        return checkengine.core.ui.Marks.plain(buildForScreen(state, code, lines, report, player, checkEngineFolder)); // Never a mark: what leaves Check Engine names mods plainly (0.31).
+    }
+
+    private static String buildForScreen(String state, String code, List<String> lines, Report report, String player,
+                                         Path checkEngineFolder) {
         PackSnapshot saved = checkEngineFolder == null ? null : PackSnapshot.load(checkEngineFolder);
         StringBuilder sb = new StringBuilder("**Check Engine: ").append(state).append("**");
         if (code != null) sb.append(" (").append(code).append(')');
@@ -117,7 +126,8 @@ public final class CrashHelp {
                 title = title.substring(0, at);
             }
             sb.append(crash.sure() ? "**Cause:** " : "**Cause (" + lead + "):** ").append(title).append('\n');
-            if (main.fix() != null) sb.append("**Fix:** ").append(shorten(CrashTranslator.withoutSearchHint(main.fix()), lineMax * 2)).append('\n');
+            String fix = checkengine.core.ui.CheckPackBat.reword(crash.fixShown(main.fix()));
+            if (fix != null) sb.append("**Fix:** ").append(shorten(CrashTranslator.withoutSearchHint(fix), lineMax * 2)).append('\n');
         } else {
             sb.append("**Cause:** not sure");
             if (crash.culprit() != null) sb.append(" (it happened inside ")
@@ -155,6 +165,9 @@ public final class CrashHelp {
         String java = System.getProperty("java.version");
         if (java != null) parts.add("Java " + java);
         if (report != null && !report.jars().isEmpty()) parts.add(report.jars().size() + " mods");
+        // the launcher, when this game decided it at its start (0.31): a helper knows where the mods are switched
+        checkengine.core.scan.Launcher l = checkengine.core.scan.Launcher.current();
+        if (l != null && l != checkengine.core.scan.Launcher.DEV) parts.add(l.shown() == null ? "launcher not known" : l.shown());
         return String.join(" | ", parts);
     }
 

@@ -151,6 +151,12 @@ public final class HelpBundle {
         // which modpack it is, from the modpack's own info file (the folder's name is blanked: players choose it)
         String modpack = ModpackId.line(gameDir);
         if (modpack != null) sb.append(modpack).append('\n');
+        // which launcher, by its own files (0.31), and whether Check Engine switches mods there
+        Launcher.Found launcher = Launcher.detect(gameDir);
+        sb.append("Launcher: ").append(launcher.launcher().shown() != null ? launcher.launcher().shown()
+                : launcher.seen().isEmpty() ? "not known" : "not sure (files of " + launcher.seen().stream()
+                .map(Launcher::shown).collect(java.util.stream.Collectors.joining(", ")) + ")")
+                .append(launcher.launcher().movesJars() ? "" : " (Check Engine doesn't switch mods on or off here)").append('\n');
         sb.append("Java: ").append(System.getProperty("java.version")).append(", OS: ")
                 .append(System.getProperty("os.name")).append('\n');
         if (report != null) {
@@ -208,7 +214,7 @@ public final class HelpBundle {
 
     private static void put(ZipOutputStream zip, String name, String text) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
-        zip.write(text.getBytes(StandardCharsets.UTF_8));
+        zip.write(checkengine.core.ui.Marks.plain(text).getBytes(StandardCharsets.UTF_8)); // Never a mark: what leaves Check Engine names mods plainly (0.31).
         zip.closeEntry();
     }
 

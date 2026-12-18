@@ -240,8 +240,9 @@ public class DashScreen extends Screen {
     public List<String> plainText() {
         List<String> out = new ArrayList<>();
         for (Section s : sections) {
-            if (s.title() != null) out.add(UiText.sentence(s.title()));
-            for (Line l : s.lines()) out.add(l.text());
+            // what is copied names mods plainly, never with the marks that make them blue (0.31)
+            if (s.title() != null) out.add(checkengine.core.ui.Marks.plain(UiText.sentence(s.title())));
+            for (Line l : s.lines()) out.add(checkengine.core.ui.Marks.plain(l.text()));
         }
         return out;
     }

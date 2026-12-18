@@ -43,6 +43,7 @@ public final class CheckEngineCli {
                    java -jar checkengine-cli.jar saferemove <modpack folder> <mod id> [more ids]   (what each world loses without those mods)
                    {release}
                    java -jar checkengine-cli.jar exportcheck <export .zip or .mrpack>   (before uploading a pack)
+                   java -jar checkengine-cli.jar launcher <modpack folder>   (which launcher; exit 1 = Check Engine doesn't switch mods there)
 
               --server          check it as a dedicated server (also flags client-only mods)
               --client          check it as a player's game (default)
@@ -53,15 +54,89 @@ public final class CheckEngineCli {
             Exit code: 0 = no problems, 1 = problems found, 2 = couldn't run.
             """.replace("{findbadmod}", Lang.get("cli.usage.findbadmod")).replace("{release}", Lang.get("cli.usage.release"));
 
+    static final String ANYWAY = "--anyway";
+
+    /** Whether this command renames or moves jars (the rest only read and report, or touch configs only). */
+    static boolean switchesMods(String[] args) {
+        if (args.length < 2) return false;
+        String what = args.length > 2 ? args[2] : "";
+        return switch (args[0]) {
+            case "goback" -> List.of("go", "go-mods").contains(what);
+            case "newmods" -> what.equals("off");
+            // every step of the search switches mods; its status only reads, and stop only puts back
+            case "findbadmod", "misfire", "stripmine" -> !what.equals("status") && !what.equals("stop");
+            default -> false;
+        };
+    }
+
+    /** Whether this command only puts back what Check Engine changed earlier (allowed on every launcher). */
+    static boolean undoes(String[] args) {
+        if (args.length < 3) return false;
+        return switch (args[0]) {
+            case "goback", "newmods" -> args[2].equals("putback");
+            case "findbadmod", "misfire", "stripmine" -> args[2].equals("stop");
+            default -> false;
+        };
+    }
+
+    /**
+     * launcher <pack>: which launcher runs it, by its own files, and whether Check Engine switches mods there (exit 0)
+     * or not (exit 1, with the line that says so). Only reads. Check Pack.bat asks this before it offers a fix.
+     */
+    static int launcher(String[] args) {
+        if (args.length != 2) {
+            System.err.print(USAGE);
+            return 2;
+        }
+        String locked = lockedHere(args[1]);
+        System.out.println(locked != null ? locked : "Launcher: " + launcherOf(args[1]) + ". Check Engine can switch mods on and off here.");
+        return locked == null ? 0 : 1;
+    }
+
+    /** The game folder's launcher, by its own files. */
+    private static checkengine.core.scan.Launcher launcherAt(String folder) {
+        try {
+            return checkengine.core.scan.Launcher.detect(PackFolder.locate(Path.of(folder), Side.CLIENT).modsFolder().getParent()).launcher();
+        } catch (RuntimeException | java.io.IOException e) {
+            return checkengine.core.scan.Launcher.detect(Path.of(folder)).launcher();
+        }
+    }
+
+    private static String launcherOf(String folder) {
+        checkengine.core.scan.Launcher l = launcherAt(folder);
+        return l.shown() == null ? "This launcher" : l.shown();
+    }
+
+    /** "Check Engine can't switch mods on or off in FTB App yet. ..." for that folder's launcher; null when it may. */
+    static String lockedHere(String folder) {
+        return checkengine.core.scan.Launcher.lockedLine(launcherAt(folder));
+    }
+
     public static void main(String[] args) {
         System.exit(run(args));
     }
 
     static int run(String[] args) {
+        // --anyway: switch mods even in a launcher Check Engine hasn't been tried in (0.31)
+        boolean anyway = java.util.Arrays.asList(args).contains(ANYWAY);
+        if (anyway) args = java.util.Arrays.stream(args).filter(a -> !a.equals(ANYWAY)).toArray(String[]::new);
+        if (switchesMods(args)) {
+            String locked = lockedHere(args[1]);
+            if (locked != null && !anyway) {
+                System.err.println(locked + " To do it anyway, add " + ANYWAY + ".");
+                return 2;
+            }
+            if (locked != null) System.out.println(launcherOf(args[1]) + " is untested: switching mods there anyway (" + ANYWAY + ").");
+        } else if (undoes(args)) {
+            // undoing what Check Engine changed earlier: always allowed, one line in an untested launcher (0.31)
+            String line = checkengine.core.scan.Launcher.undoLine(launcherAt(args[1]));
+            if (line != null) System.out.println(line);
+        }
         if (args.length == 0 || args[0].equals("--help") || args[0].equals("-h")) {
             System.out.print(USAGE);
             return args.length == 0 ? 2 : 0;
         }
+        if (args[0].equals("launcher")) return launcher(args);
         if (args[0].equals("crash")) return crash(args);
         if (args[0].equals("serverpack")) return serverPack(args);
         if (args[0].equals("compare")) return compare(args);

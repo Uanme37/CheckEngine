@@ -50,7 +50,7 @@ public final class BootCheck {
 
     /**
      * The crash to show on screens: none when the modpack maker switched Mechanic off. {@link #lastCrash()} stays as it
-     * is for recording: a launch that follows a crash must never count as the last one that worked.
+     * is for recording (the modpack journal).
      */
     public static LastCrash crashToShow() {
         return on(checkengine.core.scan.Modules.Part.MECHANIC) ? lastCrash : null;
@@ -88,7 +88,7 @@ public final class BootCheck {
             // older than the launch before this one: said as what it is, and it never opens by itself
             CheckEngine.LOGGER.warn("Check Engine: " + (crash.earlier() ? "an earlier game" : "the last game")
                     + " crashed ({}): {} (how sure: {}). Fix: {}", crash.when(),
-                    f.title(), crash.confidence().word(), f.fix());
+                    f.title(), crash.confidence().word(), checkengine.core.ui.CheckPackBat.reword(f.fix())); // no Check Pack.bat in this modpack: not named (0.31)
         } catch (RuntimeException e) {
             CheckEngine.LOGGER.warn("Check Engine: couldn't write the last crash to the log", e);
         }
@@ -248,10 +248,10 @@ public final class BootCheck {
             CheckEngine.LOGGER.warn("Check Engine: couldn't write the modpack journal", e);
         }
         // The mods, their jars (kept as links, so Go back can put old versions back) and the configs. Only counts as
-        // the last good launch if this session doesn't crash (settled next start). Not on a launch that explains a
-        // crash: what changed may be why, and Mechanic offers to go back. Reading new jars takes a moment, so not
-        // on the game's thread.
-        if (lastCrash() == null) {
+        // the last good launch if this session doesn't crash (settled next start). Also on a launch that explains a
+        // crash (0.31): the next start decides, see GoodLaunch.settle (the same mods as a crash in a world need two
+        // clean starts in a world first). Reading new jars takes a moment, so not on the game's thread.
+        {
             PackSnapshot snapshot = PackSnapshot.of(report.jars(), report.options());
             Thread save = new Thread(() -> {
                 try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.background("saving what worked")) {
