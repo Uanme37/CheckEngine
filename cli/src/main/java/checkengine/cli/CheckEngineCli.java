@@ -51,8 +51,14 @@ public final class CheckEngineCli {
               --neoforge <ver>  NeoForge version, e.g. 21.1.251 (same)
               --out <file>      also save the report to a text file
 
-            Exit code: 0 = no problems, 1 = problems found, 2 = couldn't run.
+            Exit code: 0 = no problems, 1 = problems found, 2 = couldn't run, 3 = nothing to check (no mods, or a Fabric modpack).
             """.replace("{findbadmod}", Lang.get("cli.usage.findbadmod")).replace("{release}", Lang.get("cli.usage.release"));
+
+    /** Exit code of a scan with nothing to check: never the same as "no problems" (0.31.1). */
+    static final int NOTHING_CHECKED = 3;
+
+    /** Exit code of an explained crash that was made on purpose (F3+C), for Check Pack.bat only (0.31.4). */
+    static final int NOTHING_TO_FIX = 4;
 
     static final String ANYWAY = "--anyway";
 
@@ -197,7 +203,9 @@ public final class CheckEngineCli {
             Report report = PackScanner.scan(pack.modsFolder(), options);
             Path root = pack.modsFolder().getFileName().toString().equalsIgnoreCase("mods")
                     ? pack.modsFolder().getParent() : pack.modsFolder();
-            StringBuilder memory = new StringBuilder("\nMemory (RAM)\n");
+            checkengine.core.scan.Launcher.Found launcher = checkengine.core.scan.Launcher.detect(root);
+            StringBuilder memory = new StringBuilder("\nLauncher: " + (launcher.launcher().shown() != null ? launcher.launcher().shown() : "not known") + "\n")
+                    .append("\nMemory (RAM)\n");
             for (Finding f : RamAdvisor.advise(RamAdvisor.facts(root, pack.modsFolder()), side == Side.SERVER)) {
                 memory.append(f.title()).append("\n  ").append(f.detail().replace("\n", "\n  ")).append('\n');
                 if (f.fix() != null) memory.append("  Fix: ").append(f.fix()).append('\n');
@@ -215,17 +223,30 @@ public final class CheckEngineCli {
             String text = report.toText() + memory;
             System.out.print(text);
             if (options.minecraftVersion() == null || options.neoforgeVersion() == null) {
-                System.out.println("Tip: pass --mc and --neoforge to also check Minecraft and NeoForge versions.");
+                // Check Pack.bat has no such words to pass on (0.31.4)
+                System.out.println(System.getenv("CHECK_PACK_BAT") != null ? "Which Minecraft and NeoForge version this modpack is for isn't in its files, so those weren't checked."
+                        : "Tip: pass --mc and --neoforge to also check Minecraft and NeoForge versions.");
             }
+            if (report.jars().isEmpty() || options.loader() == ScanOptions.Loader.FABRIC) return NOTHING_CHECKED;
             if (out != null) {
+                if (out.toAbsolutePath().getParent() != null) Files.createDirectories(out.toAbsolutePath().getParent());
                 Files.writeString(out, text, StandardCharsets.UTF_8);
-                System.out.println("Saved to " + out.toAbsolutePath());
+                System.out.println("Saved to " + noUser(out));
             }
             return report.hasErrors() ? 1 : 0;
         } catch (IOException e) {
-            System.err.println(CheckEngineCore.NAME + " couldn't scan " + folder + ": " + e.getMessage());
+            System.err.println(CheckEngineCore.NAME + " couldn't scan " + noUser(folder) + ": " + noUser(e.getMessage()));
             return 2;
         }
+    }
+
+    /** A file's place without the Windows user name: this window gets shared as a picture too (0.31.4). */
+    private static String noUser(Path file) {
+        return noUser(file.toAbsolutePath().toString());
+    }
+
+    private static String noUser(String text) {
+        return text == null ? null : new HelpBundle.Redactor(System.getProperty("user.home")).paths(text);
     }
 
     /** Makes the help zip (reports, mod list, latest.log, newest crash, personal bits blanked) for asking for help. */
@@ -240,12 +261,12 @@ public final class CheckEngineCli {
             Path root = pack.modsFolder().getFileName().toString().equalsIgnoreCase("mods")
                     ? pack.modsFolder().getParent() : pack.modsFolder();
             Path zip = HelpBundle.create(root, report);
-            System.out.println("Help file saved: " + zip.toAbsolutePath());
-            System.out.println("Share it wherever you ask for help. Names, addresses "
-                    + "and logins were removed from the copy. Nothing was sent anywhere.");
+            System.out.println("Help file saved: " + noUser(zip));
+            System.out.println("Share it wherever you ask for help. Check Engine removes the player names, Windows names, server addresses and logins it "
+                    + "recognises. Look it over before you share it. Nothing was sent anywhere.");
             return 0;
         } catch (IOException e) {
-            System.err.println(CheckEngineCore.NAME + " couldn't make a help file for " + args[1] + ": " + e.getMessage());
+            System.err.println(CheckEngineCore.NAME + " couldn't make a help file for " + noUser(args[1]) + ": " + noUser(e.getMessage()));
             return 2;
         }
     }
@@ -308,6 +329,7 @@ public final class CheckEngineCli {
         try {
             Path mods = PackFolder.locate(Path.of(args[1]), Side.CLIENT).modsFolder();
             Path folder = mods.getParent().resolve("checkengine");
+            if (!what.equals("list") && gameRunning(folder)) return 2;
             checkengine.core.scan.GoodLaunch.settle(mods.getParent(), folder);
             if (what.equals("putback")) {
                 List<String> back = UndoNewMods.putBack(mods, folder);
@@ -322,6 +344,7 @@ public final class CheckEngineCli {
             }
             System.out.println("Added since the modpack last worked (with the mods that need them):");
             plan.forEach(f -> System.out.println("  " + f));
+            System.out.println(checkengine.core.text.Lang.get("window.goback.worlds.calm"));
             if (what.equals("list")) return 1;
             List<String> locked = UndoNewMods.apply(mods, folder, plan);
             System.out.println(locked.isEmpty() ? "Switched off (renamed to .disabled). Put them back any time: newmods "
@@ -347,6 +370,7 @@ public final class CheckEngineCli {
         try {
             Path game = PackFolder.locate(Path.of(args[1]), Side.CLIENT).modsFolder().getParent();
             Path folder = game.resolve("checkengine");
+            if (!what.equals("list") && gameRunning(folder)) return 2;
             checkengine.core.scan.GoodLaunch.settle(game, folder);
             if (what.equals("putback")) {
                 List<String> back = checkengine.core.strip.GoBack.putBack(game, folder);
@@ -362,9 +386,10 @@ public final class CheckEngineCli {
             System.out.println(plan.summary() + ":");
             plan.lines().forEach(l -> System.out.println("  " + l));
             if (plan.note() != null) System.out.println(plan.note());
+            if (plan.hasMods()) System.out.println(checkengine.core.text.Lang.get("window.goback.worlds.calm"));
             if (what.equals("list")) return 1;
             boolean configs = !what.equals("go-mods");
-            if (!configs && !plan.configs().isEmpty()) System.out.println("Mods only: the configs stay as they are.");
+            if (!configs && !plan.configs().isEmpty()) System.out.println("Mods only: the mod settings stay as they are.");
             List<String> locked = checkengine.core.strip.GoBack.apply(game, folder, plan, configs, false);
             System.out.println(locked.isEmpty() ? "Done. Nothing was deleted. Changed your mind: goback <modpack> putback."
                     : "Close the game first, these are in use: " + String.join(", ", locked));
@@ -387,7 +412,7 @@ public final class CheckEngineCli {
         }
         var result = checkengine.core.scan.LogSpam.check(game);
         if (result.launches() == 0) {
-            System.out.println("No game logs in " + game.resolve("logs") + " yet.");
+            System.out.println("No game logs in " + noUser(game.resolve("logs")) + " yet.");
             return 0;
         }
         System.out.print(result.toText());
@@ -492,6 +517,12 @@ public final class CheckEngineCli {
         return hits.isEmpty() ? 0 : 1;
     }
 
+    static boolean gameRunning(Path folder) {
+        if (!checkengine.core.scan.GoodLaunch.gameRunning(folder)) return false;
+        System.err.println(checkengine.core.text.Lang.get("cli.game_running"));
+        return true;
+    }
+
     static int undoConfigs(String[] args) {
         if (args.length != 2) {
             System.err.print(USAGE);
@@ -500,19 +531,24 @@ public final class CheckEngineCli {
         try {
             Path game = PackFolder.locate(Path.of(args[1]), Side.CLIENT).modsFolder().getParent();
             Path folder = game.resolve("checkengine");
+            if (gameRunning(folder)) return 2;
             checkengine.core.scan.GoodLaunch.settle(game, folder);
             var changes = checkengine.core.scan.ConfigCheckpoint.changes(game, folder);
+            var damaged = changes.stream().filter(c -> !checkengine.core.scan.ConfigCheckpoint.canGoBack(folder, c)).toList();
+            damaged.forEach(c -> System.out.println(c.path() + ": old version not kept, can't put it back"));
+            changes = changes.stream().filter(c -> !damaged.contains(c)).toList();
+            if (changes.isEmpty() && !damaged.isEmpty()) return 0;
             if (changes.isEmpty()) {
-                System.out.println("The configs match the last launch that worked (or it never worked with Check Engine "
+                System.out.println("The mod settings match the last launch that worked (or it never worked with Check Engine "
                         + "installed). Nothing to undo.");
                 return 0;
             }
             changes.forEach(c -> System.out.println("  " + c.describe()));
             Path kept = checkengine.core.scan.ConfigCheckpoint.restore(game, folder);
-            System.out.println("Put back " + changes.size() + " config file(s). Your changed ones are in " + kept);
+            System.out.println("Put back " + changes.size() + (changes.size() == 1 ? " mod settings file" : " mod settings files") + ". Your changed ones are in " + noUser(kept));
             return 0;
         } catch (IOException | RuntimeException e) {
-            System.err.println("Couldn't put the configs back: " + e.getMessage());
+            System.err.println("Couldn't put the mod settings back: " + e.getMessage());
             return 2;
         }
     }
@@ -550,26 +586,26 @@ public final class CheckEngineCli {
                     CrashTranslator.Explanation fromLog = CrashTranslator.translateLog(
                             new String(Files.readAllBytes(log), StandardCharsets.UTF_8));
                     if (fromLog != null) {
-                        System.out.println("Log: " + log);
+                        System.out.println("Log: " + noUser(log));
                         System.out.print(shown(fromLog, target, ids).toText());
                         return 0;
                     }
                 }
                 if (reports.isEmpty()) {
-                    System.out.println("No crash reports in " + dir + ". Nice.");
+                    System.out.println("No crash reports in " + noUser(dir) + ". Nice.");
                     return 0;
                 }
                 file = reports.get(0);
                 others = reports.subList(1, reports.size());
             }
-            String text = Files.readString(file, StandardCharsets.UTF_8);
+            String text = checkengine.core.crash.CrashDoctor.read(file);
             // In a pack folder the game log can name the mod that failed first (the report blames a knock-on).
             Path gameDir = file.getParent() != null && file.getParent().getFileName() != null
                     && file.getParent().getFileName().toString().equals("crash-reports") ? file.getParent().getParent()
                     : null;
             CrashTranslator.Explanation e = CrashTranslator.withLog(CrashTranslator.translate(text),
                     gameDir == null ? null : checkengine.core.crash.GameLog.forCrash(gameDir, file));
-            System.out.println("Crash report: " + file);
+            System.out.println("Crash report: " + noUser(file));
             System.out.print(shown(e, gameDir, ids).toText());
             // A library that wasn't ready: the crash names one caller at most, the modpack's own mods say who needs it.
             if (gameDir != null && !e.findings().isEmpty() && checkengine.core.crash.NotReady.library(e.findings().get(0)) != null
@@ -591,7 +627,7 @@ public final class CheckEngineCli {
                 if (gap >= 0 && gap < 10 * 60 * 1000) {
                     System.out.println("The crash just before it (" + before.getFileName()
                             + ") is probably the real cause:\n");
-                    System.out.print(shown(CrashTranslator.translate(Files.readString(before, StandardCharsets.UTF_8)),
+                    System.out.print(shown(CrashTranslator.translate(checkengine.core.crash.CrashDoctor.read(before)),
                             gameDir, ids).toText());
                 }
             }
@@ -600,15 +636,17 @@ public final class CheckEngineCli {
                 for (Path p : others) {
                     // Same problems, not just the same error line (every mod loading failure has the same one).
                     List<String> titles = e.findings().stream().map(Finding::title).toList();
-                    if (titles.equals(CrashTranslator.translate(Files.readString(p, StandardCharsets.UTF_8))
+                    if (titles.equals(CrashTranslator.translate(checkengine.core.crash.CrashDoctor.read(p))
                             .findings().stream().map(Finding::title).toList())) same++;
                 }
                 System.out.println("This is the newest of " + (others.size() + 1) + " crash reports"
                         + (same > 0 ? "; " + same + " older ones are the same crash." : "."));
             }
-            return 0;
+            // only for Check Pack.bat, which then asks nothing more about it; a script gets the 0 it always got
+            return System.getenv("CHECK_PACK_BAT") != null && !e.findings().isEmpty()
+                    && e.findings().get(0).code().equals("debug-crash") ? NOTHING_TO_FIX : 0;
         } catch (IOException e) {
-            System.err.println(CheckEngineCore.NAME + " couldn't read " + args[1] + ": " + e.getMessage());
+            System.err.println(CheckEngineCore.NAME + " couldn't read " + noUser(args[1]) + ": " + noUser(e.getMessage()));
             return 2;
         }
     }
@@ -665,6 +703,13 @@ public final class CheckEngineCli {
             ServerPack.Plan plan = ServerPack.plan(pack);
             if (out == null) out = Path.of(plan.root().getFileName() + " server");
             out = out.toAbsolutePath();
+            List<String> secrets = ServerPack.secrets(plan);
+            if (!secrets.isEmpty()) {
+                System.out.println("WARNING: " + (secrets.size() == 1 ? "a file that goes along holds" : "files that go along hold")
+                        + " a login key or a Discord webhook. Anyone who gets the server modpack can use it:");
+                secrets.forEach(f -> System.out.println("  " + f));
+                System.out.println("Take it out of the copy before you share it, unless your server needs it.\n");
+            }
             if (dryRun) {
                 System.out.print(ServerPack.readme(plan));
                 System.out.println("\nDry run: nothing was copied. Without --dry-run it would go to " + out);

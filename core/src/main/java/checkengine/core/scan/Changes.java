@@ -53,6 +53,11 @@ public record Changes(String since, List<Change> changes) {
         return since.replace('T', ' ');
     }
 
+    /** The summary in a player's words, for a screen or a report. The journal and the help file keep "Configs:": it is read back. */
+    public String onScreen() {
+        return summary().replaceFirst("(?m)^Configs: ", "Mod settings: ");
+    }
+
     /** Lines like "Added: A 1.0, B 2.0" for each kind that has something. */
     public String summary() {
         StringBuilder sb = new StringBuilder();

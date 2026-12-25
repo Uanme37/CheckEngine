@@ -14,6 +14,10 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // CheckPackBatTest runs the real Check Pack.bat with this jar next to it
+    dependsOn tasks.named('jar')
+    inputs.file(rootProject.file('Check Pack.bat'))
+    systemProperty 'check-pack-test-jar', tasks.named('jar').get().archiveFile.get().asFile.path
 }
 
 application {

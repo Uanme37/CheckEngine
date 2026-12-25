@@ -16,8 +16,6 @@ import java.util.regex.Pattern;
 public final class JoinFailure {
     public static final String CODE = "join-failed";
     static final String MARKER = "Couldn't place player in world";
-    /** Log lines start with "[14Oct2026 10:29:28.182]" or "[10:29:28]"; anything else belongs to the line above. */
-    private static final Pattern LOG_LINE = Pattern.compile("^\\[(?:\\d{2}[A-Za-z]{3}\\d{4} |\\d{2}:\\d{2}:\\d{2}\\])");
     private static final Pattern FRAME_JAR = Pattern.compile("~\\[([^\\]%!]+?\\.jar)");
     /** Mixin handlers carry the mod id: "handler$zbc000$luckperms$onPlaceNewPlayer". */
     private static final Pattern MIXIN_MOD = Pattern.compile("\\$[a-z]{3}\\d{3}\\$([a-z][a-z0-9_]*)\\$");
@@ -57,7 +55,7 @@ public final class JoinFailure {
         List<String> lines = new ArrayList<>();
         String[] rest = log.substring(at).split("\\R");
         for (int i = 1; i < rest.length && lines.size() < 400; i++) {
-            if (LOG_LINE.matcher(rest[i]).find()) break;
+            if (LogStamp.starts(rest[i])) break;
             if (!rest[i].isBlank()) lines.add(rest[i].strip());
         }
         String error = lines.isEmpty() ? null : lines.get(0);

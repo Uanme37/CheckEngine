@@ -68,8 +68,7 @@ public final class ConfigCheckpoint {
             if (sum.equals(old.get(e.getKey())) && Files.isRegularFile(base.resolve("files").resolve(e.getKey()))) {
                 continue;
             }
-            Files.createDirectories(copy.getParent());
-            Files.copy(e.getValue(), copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+            copy(e.getValue(), copy);
         }
         Properties p = new Properties();
         p.putAll(now);
@@ -77,6 +76,35 @@ public final class ConfigCheckpoint {
         Files.createDirectories(store);
         try (Writer out = Files.newBufferedWriter(store.resolve(INDEX), StandardCharsets.UTF_8)) {
             PropertiesFile.store(p, out, "Check Engine: config files of the last launch that worked (copies in files/)");
+        }
+    }
+
+    /** Check Engine's own copy never takes over a read-only mark: Windows would not let it be replaced (0.31.2). */
+    private static void copy(Path from, Path to) throws IOException {
+        Files.createDirectories(to.getParent());
+        writable(to);
+        Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+        writable(to);
+    }
+
+    private static void writable(Path ours) {
+        if (Files.isRegularFile(ours) && !ours.toFile().canWrite()) ours.toFile().setWritable(true);
+    }
+
+    /**
+     * Whether {@code c} can go back: a file new since it worked only moves away; for the others the saved copy has to
+     * be there and still say what it said when it was saved (0.31.2).
+     */
+    public static boolean canGoBack(Path checkEngineFolder, Change c) {
+        return c.kind() == Kind.ADDED || intact(checkEngineFolder, c.path(), index(checkEngineFolder.resolve(FOLDER)));
+    }
+
+    private static boolean intact(Path checkEngineFolder, String path, Map<String, String> index) {
+        Path saved = savedCopy(checkEngineFolder, path);
+        try {
+            return Files.isRegularFile(saved) && checksum(saved).equals(index.get(path));
+        } catch (IOException e) {
+            return false;
         }
     }
 
@@ -91,6 +119,7 @@ public final class ConfigCheckpoint {
                 for (Path p : s.filter(Files::isRegularFile).toList()) {
                     Path to = store.resolve("files").resolve(files.relativize(p).toString());
                     Files.createDirectories(to.getParent());
+                    writable(to);
                     Files.move(p, to, StandardCopyOption.REPLACE_EXISTING);
                 }
             }
@@ -115,8 +144,7 @@ public final class ConfigCheckpoint {
             String sum = checksum(e.getValue());
             if (sum.equals(index.get(e.getKey()))) continue;
             Path copy = store.resolve("files").resolve(e.getKey());
-            Files.createDirectories(copy.getParent());
-            Files.copy(e.getValue(), copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+            copy(e.getValue(), copy);
             index.put(e.getKey(), sum);
             changed = true;
         }
@@ -244,24 +272,39 @@ public final class ConfigCheckpoint {
                 + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss")));
     }
 
-    /** As {@link #restore(Path, Path)}, keeping the configs that go away in {@code undo}. */
+    /**
+     * As {@link #restore(Path, Path)}, keeping the configs that go away in {@code undo}. May be called again with the
+     * same folder when a file was locked: a config whose own text is already in there went back the first time, so it
+     * is left alone (what's live now is what a mod wrote since, and the player's text is never written over). A locked
+     * file doesn't stop the others; it's an error once they are done.
+     */
     public static Path restore(Path gameDir, Path checkEngineFolder, Path undo) throws IOException {
         List<Change> changes = changes(gameDir, checkEngineFolder);
         if (changes.isEmpty()) return null;
         Path store = checkEngineFolder.resolve(FOLDER).resolve("files");
+        Map<String, String> index = index(checkEngineFolder.resolve(FOLDER));
+        IOException failed = null;
         for (Change c : changes) {
-            Path live = gameDir.resolve(c.path());
-            if (Files.isRegularFile(live)) {
-                Path keep = undo.resolve(c.path());
-                Files.createDirectories(keep.getParent());
-                Files.move(live, keep, StandardCopyOption.REPLACE_EXISTING);
-            }
-            Path saved = store.resolve(c.path());
-            if (c.kind() != Kind.ADDED && Files.isRegularFile(saved)) {
-                Files.createDirectories(live.getParent());
-                Files.copy(saved, live, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Path live = checkengine.core.strip.GoBack.inside(gameDir, c.path());
+                // never out of the game folder, and never a damaged or missing copy over the player's file (0.31.2)
+                if (live == null || c.kind() != Kind.ADDED && !intact(checkEngineFolder, c.path(), index)) continue;
+                if (Files.isRegularFile(live)) {
+                    Path keep = undo.resolve(c.path());
+                    if (Files.exists(keep)) continue;
+                    Files.createDirectories(keep.getParent());
+                    Files.move(live, keep);
+                }
+                Path saved = store.resolve(c.path());
+                if (c.kind() != Kind.ADDED && Files.isRegularFile(saved)) {
+                    Files.createDirectories(live.getParent());
+                    Files.copy(saved, live);
+                }
+            } catch (IOException e) {
+                if (failed == null) failed = e;
             }
         }
+        if (failed != null) throw failed;
         return undo;
     }
 
@@ -275,7 +318,9 @@ public final class ConfigCheckpoint {
      * version goes to checkengine/config-undo-&lt;date&gt;/ first. Returns where it went, or null if there was none.
      */
     public static Path restoreOne(Path gameDir, Path checkEngineFolder, String path) throws IOException {
-        Path live = gameDir.resolve(path);
+        Path live = checkengine.core.strip.GoBack.inside(gameDir, path);
+        Map<String, String> index = index(checkEngineFolder.resolve(FOLDER));
+        if (live == null || index.containsKey(path) && !intact(checkEngineFolder, path, index)) return null; // left as it is (0.31.2)
         Path kept = null;
         if (Files.isRegularFile(live)) {
             kept = checkEngineFolder.resolve("config-undo-"

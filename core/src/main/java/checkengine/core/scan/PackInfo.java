@@ -31,7 +31,8 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             # support_link: where players get help (Discord invite, GitHub issues, CurseForge page). Empty = no help link.
             # recommended_ram: the memory your modpack needs, e.g. 10G. Players who give it far less get a warning.
             #   Empty = CurseForge's recommended RAM, or Check Engine's own measurement.
-            # mode: modpack = players only see what stops the game, crashes and the world backup warnings; no update notes.
+            # mode: normal = players see everything, warnings and update notes too (the default).
+            #   modpack = players only see what stops the game, crashes and the world backup warnings; no update notes.
             #   All warnings stay in checkengine/boot-report.txt and Check Pack.bat, for you.
             # quiet: true = players only see Check Engine when something stops the game or it crashed. Beats mode.
             # hide_warnings: warnings players don't need, comma-separated: a kind (same-job-mods, duplicate-mod,
@@ -39,8 +40,9 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             # title_button: show or hide the Modpack Health button on the title screen (players can still change it).
             # title_button_pos: auto (beside Accessibility), bottom_left, bottom_right, top_left, top_right, or x,y.
             #   With FancyMenu you can also move it in FancyMenu's editor.
-            # go_back_configs: what Go back offers first. true = mods and configs, false = mods only (your modpack's own
-            #   config edits stay). Players can always pick the other one.
+            # go_back_configs: what Go back offers first. Empty = Check Engine picks: mods only when the mod the crash
+            #   names is one that changed, else mods and configs. true = always mods and configs, false = always mods
+            #   only (your modpack's own config edits stay). Players can always pick the other one.
             # bad_version.1, bad_version.2, ...: a mod version you know breaks your modpack, written as: mod ID, version, why.
             #   A player who has that version gets a warning with your reason. A version ending in * also matches
             #   everything that starts with it. Example: bad_version.1=demomachines, 2.4.*, crashes when a world opens
@@ -61,7 +63,7 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
             hide_warnings=
             title_button=show
             title_button_pos=auto
-            go_back_configs=true
+            go_back_configs=
             step_aside=true
             startup_check=true
             crash_help=true
@@ -160,7 +162,7 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
         // name: a player may have named those after themselves, and this name goes into headlines and copies.
         String name = ModpackId.name(gameDir);
         String link = blankToNull(p.getProperty("support_link"));
-        if (link != null && !link.matches("(?i)https?://\\S+")) link = null;
+        if (link != null && !isWebPage(link)) link = null;
         List<String> hide = new java.util.ArrayList<>(java.util.Arrays.stream(p.getProperty("hide_warnings", "").split(","))
                 .map(String::strip).filter(h -> !h.isEmpty()).toList());
         // mode=modpack is a preset: a quiet= of its own still wins
@@ -169,6 +171,17 @@ public record PackInfo(String name, String supportLink, long recommendedMb, bool
         String q = p.getProperty("quiet");
         boolean quiet = q == null || q.isBlank() ? modpack : Modules.isOn(q);
         return new PackInfo(name, link, memoryMb(p.getProperty("recommended_ram")), quiet, List.copyOf(hide));
+    }
+
+    /** A plain web address: "https://discord.gg@other.example" looks like one place and opens another (0.31.4). */
+    static boolean isWebPage(String link) {
+        if (!link.matches("(?i)https?://[^\\s\\\\\\p{Cc}\\p{Cf}]+")) return false;
+        try {
+            java.net.URI u = java.net.URI.create(link);
+            return u.getHost() != null && u.getRawUserInfo() == null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /** "10G", "10 GB", "10240M", "10240" (MB) -> MB; 0 when empty or unreadable. A bare number under 100 means GB. */

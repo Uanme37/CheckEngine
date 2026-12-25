@@ -63,6 +63,20 @@ final class StripMineScreens {
         for (int i = 0; i < lines.length; i++) body.add(new Card.Para(lines[i], i == 0 ? Kit.TEXT : Kit.MUTED));
     }
 
+    /** Half the mods are off in a round: a world played like that loses what is theirs, for good (0.31.1). */
+    private static void worldLine(List<Block> body) {
+        body.add(new Card.Gap(4));
+        body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.find.world.1"), Kit.AMBER, "\n" + tr("checkengine.find.world.2"), Kit.TEXT));
+    }
+
+    /** After a config search: where the files are that changed while it ran, if any did (0.31.1). */
+    private static void editsLine(List<Block> body, StripMine.State s) {
+        String folder = checkengine.core.strip.ConfigStrip.editsKeptIn(s);
+        if (folder == null) return;
+        body.add(new Card.Gap(3));
+        body.add(new Card.Para(tr("checkengine.find.result.edits_kept", folder), Kit.TEXT));
+    }
+
     /** "Find the mod behind this crash?" from the Crash Help screen. */
     static Screen confirmStart(Screen back, LastCrash crash) {
         return confirmStart(back, crash, false);
@@ -79,12 +93,13 @@ final class StripMineScreens {
         if (StripMine.lockedByCurseForge(game())) {
             body.add(new Card.Lamp(Card.LampKind.CRASHED, tr("checkengine.find.unlock"), Kit.RED));
             body.add(new Card.Gap(2));
+            if (stillLocked) body.add(new Card.Para(tr("checkengine.find.unlock.still"), Kit.RED)); // first: what the press came to
             body.add(new Card.Para(tr("checkengine.find.unlock.why"), Kit.TEXT));
             body.add(new Card.Para(StripMine.UNLOCK_STEPS, Kit.TEXT));
-            if (stillLocked) body.add(new Card.Para(tr("checkengine.find.unlock.still"), Kit.AMBER));
             body.add(new Card.Gap(4));
             body.add(new Card.Divider());
         }
+        worldLine(body); // before how it works: the one line that can cost a world (0.31.4)
         part(body, tr("checkengine.find.how"), tr("checkengine.find.how.1"), tr("checkengine.find.how.2"), tr("checkengine.find.how.3"));
         part(body, tr("checkengine.find.now"), tr("checkengine.find.now.text", rounds, mods));
         body.add(new Card.Gap(5));
@@ -191,7 +206,12 @@ final class StripMineScreens {
             }).on("stop", () -> askStop(self[0], title));
             return show(self[0]);
         }
+        // Worlds that use a mod this round has off, by name: once per start, in front of this page (0.31.1)
+        Screen worlds = s.configs() || !BootCheck.on(checkengine.core.scan.Modules.Part.SCRAPYARD) ? null
+                : SafeRemoveScreen.inSearch(title, BootCheck.worldsUsingRemovedMods());
+        if (worlds != null) return worlds;
         body.add(new Card.Lamp(Card.LampKind.WARNING, offText(s), Kit.TEXT, "\n" + tr("checkengine.find.play.do"), Kit.TEXT));
+        if (!s.configs()) worldLine(body);
         body.add(new Card.Gap(4));
         body.add(new Card.Para(tr("checkengine.find.play.crash"), Kit.MUTED));
         body.add(new Card.Para(roundsToGo("checkengine.find.play.nocrash", s.roundsLeft()), Kit.MUTED));
@@ -254,11 +274,18 @@ final class StripMineScreens {
             boolean afterStop = StripMine.afterStop(BootCheck.outputFolder());
             body.add(new Card.Lamp(Card.LampKind.WORKED, StripMine.modName(mods(), found), Kit.TEXT, "\n" + (s.crash().isEmpty()
                     ? tr("checkengine.find.result.mod.nocrash") : tr(afterStop ? "checkengine.find.result.stop" : "checkengine.find.result.crash", checkengine.core.strip.StripMine.crashWithNames(s.crash(), mods()))), Kit.MUTED,
-                    "\n" + rounds + " " + tr("checkengine.find.result.mods_back"), Kit.MUTED));
+                    "\n" + rounds + " " + backLine(s), Kit.MUTED));
             part(body, tr("checkengine.crash.tab.fix"), plan.size() > 1 ? tr("checkengine.find.fix.mod.with", plan.size() - 1)
-                    : tr("checkengine.find.fix.mod"), tr(afterStop ? "checkengine.find.fix.mod.or.stop" : "checkengine.find.fix.mod.or"));
-            left.add(button("fix", "checkengine.find.fix.mod.button"));
-            fix = () -> {
+                    : tr("checkengine.find.fix.mod"), tr("checkengine.find.fix.mod.or"));
+            // a launcher Check Engine may not switch mods in: the mod is named, the switching is the player's (0.31.3)
+            String lockedHere = checkengine.core.scan.Launcher.lockedLine();
+            if (lockedHere != null) {
+                body.add(new Card.Gap(3));
+                body.add(new Card.Para(lockedHere, Kit.MUTED));
+            } else {
+                left.add(button("fix", "checkengine.find.fix.mod.button"));
+            }
+            if (lockedHere == null) fix = () -> {
                 done.run();
                 List<String> locked = StripMine.switchOff(mods(), plan);
                 // NeoForge 26.1 holds the jars open until the game exits: rename those on the way out.
@@ -275,8 +302,9 @@ final class StripMineScreens {
         } else {
             body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.find.stuck", String.join(", ", s.suspects())), Kit.TEXT));
             body.add(new Card.Gap(3));
-            body.add(new Card.Para(tr("checkengine.find.result.mods_back"), Kit.MUTED));
+            body.add(new Card.Para(backLine(s), Kit.MUTED));
         }
+        editsLine(body, s);
         body.add(new Card.Gap(5));
         body.add(new Card.Row("mods", tr("checkengine.find.open_mods"), null));
         String headline = found != null ? tr(s.configs() ? "checkengine.find.result.config.title" : "checkengine.find.result.mod.title")
@@ -291,6 +319,11 @@ final class StripMineScreens {
         return show(screen);
     }
 
+    /** "Every mod is switched back on.", or the ones that aren't, by name (0.31.2). */
+    private static String backLine(StripMine.State s) {
+        return s.disabled().isEmpty() ? tr("checkengine.find.result.mods_back") : tr("checkengine.find.still_off", String.join(", ", s.disabled()));
+    }
+
     /** "Stop the search?": one wrong click shouldn't throw away a search that's rounds in. */
     private static void askStop(Screen round, Screen title) {
         Runnable cancel = () -> go(show(round));
@@ -302,7 +335,8 @@ final class StripMineScreens {
 
     /**
      * During a search the loader's "warnings while loading" screen only says what the test switched off (a missing
-     * performance mod...). Skip it like Proceed would. Returns true if it did; error screens are never skipped.
+     * performance mod...). Skip it like Proceed would. Returns true if it did; error screens are never skipped, and the
+     * worlds page still comes on the title screen.
      */
     static boolean skipWarnings(Screen screen) {
         if (screen == null || !screen.getClass().getName().endsWith(".LoadingErrorScreen")) return false;
@@ -327,14 +361,25 @@ final class StripMineScreens {
     }
 
     private static void stop(Screen title) {
+        List<Block> body = new ArrayList<>();
+        boolean all = false;
+        String name = "checkengine.find.stopped.name";
         try {
-            StripMine.stop(mods(), BootCheck.outputFolder());
+            StripMine.State stopped = StripMine.stop(mods(), BootCheck.outputFolder());
+            all = stopped == null || stopped.disabled().isEmpty();
+            body.add(all ? new Card.Para(tr("checkengine.find.stopped.text"), Kit.TEXT)
+                    : new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.find.still_off", String.join(", ", stopped.disabled())), Kit.TEXT));
+            editsLine(body, stopped);
             StripMine.clear(BootCheck.outputFolder());
         } catch (IOException e) {
             CheckEngine.LOGGER.warn("Check Engine: couldn't stop Find the Bad Mod", e);
+            all = false;
+            name = "checkengine.find.stopped.failed.name";
+            body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.find.stopped.failed"), Kit.TEXT));
         }
-        go(show(CardScreen.page(Kit.Icon.GREEN_LAMP, tr("checkengine.find.stopped.name"), tr("checkengine.find.stopped.sub"), Kit.GREEN,
-                List.of(new Card.Para(tr("checkengine.find.stopped.text"), Kit.TEXT)),
+        go(show(CardScreen.page(all ? Kit.Icon.GREEN_LAMP : Kit.Icon.AMBER_LAMP, tr(name),
+                tr(all ? "checkengine.find.stopped.sub" : "checkengine.find.stopped.partly.sub"), all ? Kit.GREEN : Kit.AMBER,
+                body,
                 List.of(button("quit", "checkengine.screen.quit")), true, List.of(button("close", "checkengine.screen.continue")),
                 () -> go(title))
                 .on("quit", () -> {

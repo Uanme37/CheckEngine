@@ -56,7 +56,7 @@ public final class SafeRemove {
         List<String> failed = new ArrayList<>();
         for (String f : jars) {
             try {
-                Files.move(modsFolder.resolve(f + ".disabled"), modsFolder.resolve(f));
+                checkengine.core.strip.StripMine.switchOn(modsFolder, f);
             } catch (IOException e) {
                 failed.add(f);
             }
@@ -158,9 +158,7 @@ public final class SafeRemove {
     /** Same, with why in the copy's name: "My World - backup before going back a version 2026-10-21 17.30". */
     public static Path backup(Path world, String before) throws IOException {
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm"));
-        Path to = world.resolveSibling(world.getFileName() + " - backup before " + before + " " + stamp);
-        checkengine.core.crash.WorldRescue.copyFolder(world, to);
-        return to;
+        return checkengine.core.crash.WorldRescue.backup(world, world.getFileName() + " - backup before " + before + " " + stamp);
     }
 
     /** The worlds played most recently (saves/ folders with a level.dat), newest first, at most {@code max}. */

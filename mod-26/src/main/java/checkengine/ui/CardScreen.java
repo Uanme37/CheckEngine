@@ -40,7 +40,6 @@ public class CardScreen extends KitScreen {
             {"checkengine.warnings.hide", "checkengine.tip.hide"},
             {"checkengine.warnings.report", "checkengine.tip.report"},
             {"checkengine.crash.go_back", "checkengine.tip.go_back"},
-            {"checkengine.health.go_back", "checkengine.tip.go_back"},
             {"checkengine.goback.put_back", "checkengine.tip.put_back"},
             {"checkengine.crash.find", "checkengine.tip.find"},
             {"checkengine.crash.copy", "checkengine.tip.copy"},

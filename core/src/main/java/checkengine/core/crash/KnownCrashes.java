@@ -66,7 +66,7 @@ public final class KnownCrashes {
     /** The first entry whose text matches, or null. Only the crash itself counts, not the lists of what was loaded. */
     public Entry match(String crashText) {
         if (crashText == null) return null;
-        String crash = crashPart(crashText);
+        String crash = crashPart(CrashTranslator.tidy(crashText));
         for (Entry e : entries) if (e.matches(crash)) return e;
         return null;
     }
@@ -86,6 +86,7 @@ public final class KnownCrashes {
         StringBuilder out = new StringBuilder(cut);
         int listIndent = -1;
         for (String line : text.substring(0, cut).split("\n", -1)) {
+            if (LOADED_FILE.matcher(line).find()) continue; // the list again, pasted without its indentation (0.31.3)
             int indent = line.length() - line.stripLeading().length();
             if (listIndent >= 0 && indent > listIndent && !line.isBlank()) continue;
             listIndent = line.strip().equals("Modules:") ? indent : -1;
@@ -93,6 +94,10 @@ public final class KnownCrashes {
         }
         return out.toString();
     }
+
+    /** "RTSSHooks64.dll:RivaTuner Statistics Server:7.3.6": a file that was loaded, not one that crashed. */
+    private static final java.util.regex.Pattern LOADED_FILE = java.util.regex.Pattern.compile(
+            "(?i)^\\s*[^\\s:\\[\\]]+\\.(?:dll|drv|exe|so[.\\d]*|dylib):");
 
     /** The list Mechanic uses: the one in the jar. */
     public static KnownCrashes current() {

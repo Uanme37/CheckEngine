@@ -39,8 +39,13 @@ public final class LaunchHistory {
      * @param changes  how many mods were added, removed or updated since the launch before
      * @param changed  those changes in a few words ("added Create +2 more"), or "" for none
      * @param first    the first launch Check Engine saw (cold caches: not a fair usual)
+     * @param started  when it began, as in {@link LaunchRecord}: says which launch it is; 0 for one written before 0.31.4
      */
-    public record Launch(String when, long ms, int changes, String changed, boolean first) {
+    public record Launch(String when, long ms, int changes, String changed, boolean first, long started) {
+        public Launch(String when, long ms, int changes, String changed, boolean first) {
+            this(when, ms, changes, changed, first, 0);
+        }
+
         /** Whether this launch can count towards the usual time. */
         boolean fair() {
             return !first && changes < BIG_CHANGE;
@@ -94,7 +99,8 @@ public final class LaunchHistory {
             count = list.size();
             changed = summary(list);
         }
-        all.add(new Launch(when, ms, count, changed, before == null));
+        LaunchRecord.Launch now = LaunchRecord.current(folder);
+        all.add(new Launch(when, ms, count, changed, before == null, now == null ? 0 : now.started()));
         while (all.size() > KEEP) all.remove(0);
         save(folder, all);
         mods.save(folder, MODS_FILE);
@@ -128,7 +134,8 @@ public final class LaunchHistory {
             try {
                 out.add(new Launch(p.getProperty(i + ".when", "?"), Long.parseLong(p.getProperty(i + ".ms")),
                         Integer.parseInt(p.getProperty(i + ".changes", "0")), p.getProperty(i + ".changed", ""),
-                        Boolean.parseBoolean(p.getProperty(i + ".first", "false"))));
+                        Boolean.parseBoolean(p.getProperty(i + ".first", "false")),
+                        Long.parseLong(p.getProperty(i + ".started", "0"))));
             } catch (NumberFormatException ignored) {
                 // skip a broken line
             }
@@ -146,6 +153,7 @@ public final class LaunchHistory {
             p.setProperty(i + ".changes", Integer.toString(l.changes()));
             p.setProperty(i + ".changed", l.changed());
             p.setProperty(i + ".first", Boolean.toString(l.first()));
+            if (l.started() > 0) p.setProperty(i + ".started", Long.toString(l.started()));
         }
         Files.createDirectories(folder);
         try (Writer out = Files.newBufferedWriter(folder.resolve(FILE), StandardCharsets.UTF_8)) {

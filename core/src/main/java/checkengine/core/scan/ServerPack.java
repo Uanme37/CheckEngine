@@ -133,9 +133,32 @@ public final class ServerPack {
         }
     }
 
+    /**
+     * Files that will go along and hold a login key or a webhook, like "config/chat/bridge.toml" (0.31.1). Named, never
+     * quoted. They are copied all the same: some servers need them, and that's the modpack maker's to decide.
+     */
+    public static List<String> secrets(Plan plan) throws IOException {
+        List<String> out = new ArrayList<>();
+        for (String name : FOLDERS) {
+            Path from = plan.root().resolve(name);
+            if (!Files.isDirectory(from)) continue;
+            try (Stream<Path> files = Files.walk(from)) {
+                for (Path f : files.filter(Files::isRegularFile).sorted().toList()) {
+                    if (!f.getFileName().toString().matches(ExportCheck.SETTINGS) || Files.size(f) > ExportCheck.MAX_TEXT) continue;
+                    if (Secrets.KNOWN.matcher(new String(Files.readAllBytes(f), StandardCharsets.UTF_8)).find()) {
+                        out.add(plan.root().relativize(f).toString().replace('\\', '/'));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     public static String readme(Plan plan) {
         StringBuilder sb = new StringBuilder("Server modpack made by Check Engine\n");
-        sb.append("From: ").append(plan.root()).append('\n');
+        // The modpack's own name, never the folder: that's a path on the maker's PC, with their user name in it (0.31.1)
+        String modpack = ModpackId.line(plan.root());
+        if (modpack != null) sb.append(modpack).append('\n');
         if (plan.options().minecraftVersion() != null) {
             sb.append("Minecraft ").append(plan.options().minecraftVersion());
             if (plan.options().neoforgeVersion() != null) {

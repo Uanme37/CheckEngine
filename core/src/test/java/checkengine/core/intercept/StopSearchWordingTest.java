@@ -47,7 +47,7 @@ class StopSearchWordingTest {
         assertEquals("Demo Dungeons stops the game from loading", m.problems().get(0));
         assertEquals("What the log said: Demo Lib failed to load", m.details().get(0));
         assertEquals("Quit and fix it switches off Demo Dungeons (renamed to .disabled, not deleted).", m.fixes().get(0));
-        assertEquals("Or update it, or send the game's log to its author.", m.fixes().get(1));
+        assertEquals("Or update it, or make a help file and send that to its author.", m.fixes().get(1));
         String text = m.toText();
         assertFalse(text.toLowerCase(Locale.ROOT).contains("crash"), text);
         assertFalse(text.contains(".jar"), "the mod's name, not its file: " + text);
@@ -79,8 +79,7 @@ class StopSearchWordingTest {
         Card.Lamp answer = (Card.Lamp) PageCard.spec(page).tabs().get(0).body().stream()
                 .filter(b -> b instanceof Card.Lamp).findFirst().orElseThrow();
         assertEquals(Card.LampKind.CRASHED, answer.lamp());
-        assertEquals("Sure: ", answer.parts()[0]);
-        assertEquals("Demo Lib failed to load", answer.parts()[2]);
+        assertEquals("Demo Lib failed to load", answer.parts()[0]);
     }
 
     @Test

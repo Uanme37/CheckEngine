@@ -81,6 +81,11 @@ public final class Card {
         public Lamps(String label, List<LampKind> lamps) {
             this(label, lamps, null);
         }
+
+        /** The last lamp is the newest start: it gets a frame when there is more than one (0.31.4). */
+        public boolean newestMarked() {
+            return lamps.size() > 1;
+        }
     }
 
     /** A lamp with text that you can click, with ">" at its right end; {@code parts} as in {@link Para}. */
@@ -265,6 +270,7 @@ public final class Card {
                 }
                 for (int i = 0; i < l.lamps().size(); i++) {
                     lamp(c, l.lamps().get(i), lx, y);
+                    if (l.newestMarked() && i == l.lamps().size() - 1) Kit.outline(c, lx - 1, y - 1, 16, 16, Kit.TEXT);
                     if (hits != null && l.tips() != null && i < l.tips().size()) {
                         hits.add(new Hit(TIP + i, new Rect(lx, y, 14, 14), within, l.tips().get(i)));
                     }

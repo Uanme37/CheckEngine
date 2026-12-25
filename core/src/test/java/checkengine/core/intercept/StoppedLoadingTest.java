@@ -93,10 +93,10 @@ class StoppedLoadingTest {
         assertTrue(text.startsWith("THE GAME STOPPED WHILE LOADING"), text);
         assertEquals("The cause is not known. It may be Demo Lib itself or another mod.", m.problems().get(0));
         assertEquals(CrashTranslator.Confidence.SURE, m.answer().confidence(), "the log says it failed to load");
-        assertEquals("Sure: Demo Lib failed to load", m.answer().line());
+        assertEquals("Demo Lib failed to load", m.answer().line());
         assertTrue(m.details().get(0).contains("stopped while loading and left no crash report"), m.details().toString());
         assertEquals(1, m.changed().size(), m.changed().toString());
-        assertTrue(m.changed().get(0).startsWith("+ Demo Dungeons"), m.changed().toString());
+        assertTrue(m.changed().get(0).startsWith("New: Demo Dungeons"), m.changed().toString());
         assertTrue(m.fixes().isEmpty(), "what changed is the next step: " + m.fixes());
         String lower = text.toLowerCase(java.util.Locale.ROOT);
         assertFalse(lower.contains("remove"), text);
@@ -130,7 +130,7 @@ class StoppedLoadingTest {
         assertNotNull(m);
         assertEquals("Demo Grease and Demo Attributes both change the same game code. Which one is at fault is not known.",
                 m.problems().get(0));
-        assertEquals("Sure: Demo Grease failed to load", m.answer().line());
+        assertEquals("Demo Grease failed to load", m.answer().line());
         String lower = m.toText().toLowerCase(java.util.Locale.ROOT);
         assertFalse(lower.contains("remove"), m.toText());
         assertFalse(lower.contains("cause of") || lower.contains("caused by") || lower.contains("is the cause"), m.toText());

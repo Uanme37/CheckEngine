@@ -24,14 +24,9 @@ import java.util.zip.ZipFile;
 public final class ExportCheck {
     public static final String CODE = "export";
     private static final Pattern USER_PATH = Pattern.compile("[A-Za-z]:(?:\\\\\\\\|\\\\|/)+Users(?:\\\\\\\\|\\\\|/)+([^\\\\/\"'\\s]+)");
-    private static final long MAX_TEXT = 1024 * 1024;
-    /**
-     * Anyone who has one of these can act as its owner: a Discord webhook address, a Discord bot's token, a login
-     * token of the game. The finding names the files only, never the token.
-     */
-    private static final Pattern SECRET = Pattern.compile("discord(?:app)?\\.com/api/webhooks/\\d{5,}/[\\w-]{20,}"
-            + "|(?<![\\w.-])[MNO][\\w-]{23,27}\\.[\\w-]{6}\\.[\\w-]{27,}|(?<![\\w.-])eyJ[\\w-]{20,}\\.eyJ[\\w-]{20,}\\.[\\w-]{20,}");
-
+    static final long MAX_TEXT = 1024 * 1024;
+    /** The files settings are written in. */
+    static final String SETTINGS = "(?i).*\\.(toml|json|json5|cfg|txt|properties|snbt|yml|yaml|ini|js|conf)$";
     /** @param kind what the files are, for the finding title; @param why what happens if they ship */
     private record Personal(String pattern, String kind, String why) {}
 
@@ -120,12 +115,12 @@ public final class ExportCheck {
             List<String> withName = new ArrayList<>();
             List<String> withSecret = new ArrayList<>();
             for (String f : overrides) {
-                if (!f.matches("(?i).*\\.(toml|json|json5|cfg|txt|properties|snbt|yml|yaml|ini|js|conf)$")) continue;
+                if (!f.matches(SETTINGS)) continue;
                 ZipEntry e = zip.getEntry(entryName(zip, f));
                 if (e == null || e.getSize() > MAX_TEXT) continue;
                 try (InputStream in = zip.getInputStream(e)) {
                     String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                    if (SECRET.matcher(text).find()) withSecret.add(f);
+                    if (Secrets.KNOWN.matcher(text).find()) withSecret.add(f);
                     Matcher m = USER_PATH.matcher(text);
                     boolean found = false;
                     while (m.find()) {

@@ -2,6 +2,7 @@ package checkengine.early;
 
 import checkengine.core.model.Dependency;
 import checkengine.core.model.ModInfo;
+import checkengine.core.scan.LanguageNeeds;
 import checkengine.core.scan.LoadBlockers.Blocker;
 import checkengine.core.scan.LoadBlockers.Kind;
 import checkengine.core.version.VersionRange;
@@ -51,6 +52,8 @@ final class DependencyRules {
                 }
             }
         }
+        // (the second look has every packed-in mod in extra, and what a language jar without a mod ID says it is)
+        out.addAll(LanguageNeeds.missing(LanguageNeeds.open(languages(files), versions.keySet())));
         return out;
     }
 
@@ -67,6 +70,17 @@ final class DependencyRules {
                         .toList();
                 out.add(new ModInfo(mod.getModId(), mod.getVersion().toString(), mod.getDisplayName(), deps));
             }
+        }
+        return out;
+    }
+
+    /** The language each mod is written in: the loader stops without it, but doesn't count it as a needed mod. */
+    private static List<LanguageNeeds.Need> languages(Iterable<IModFile> files) {
+        List<LanguageNeeds.Need> out = new ArrayList<>();
+        for (IModFile file : files) {
+            if (file.getModFileInfo() == null) continue;
+            file.getModFileInfo().requiredLanguageLoaders().forEach(l -> file.getModInfos()
+                    .forEach(m -> out.add(new LanguageNeeds.Need(m.getModId(), m.getDisplayName(), l.languageName()))));
         }
         return out;
     }

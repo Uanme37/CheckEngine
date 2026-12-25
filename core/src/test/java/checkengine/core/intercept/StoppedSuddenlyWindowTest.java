@@ -103,7 +103,7 @@ class StoppedSuddenlyWindowTest {
 
         assertNotNull(m);
         // the name is the one the jar in the mods folder gives itself
-        assertEquals(java.util.List.of("+ Demodungeons 3.1"), m.changed(), m.toText());
+        assertEquals(java.util.List.of("New: Demodungeons 3.1"), m.changed(), m.toText());
     }
 
     @Test

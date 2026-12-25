@@ -89,6 +89,10 @@ final class JoinPages {
             body.add(new Card.Gap(4));
             body.add(new Card.Lamp(Card.LampKind.WORKED, tr("checkengine.join.result.restart"), Kit.TEXT));
         }
+        if (changed) {
+            body.add(new Card.Gap(2));
+            body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.join.result.worlds"), Kit.TEXT));
+        }
         if (!pages.isEmpty()) {
             body.add(new Card.Gap(5));
             body.add(new Card.Row("pages", tr("checkengine.join.pages"), tr("checkengine.join.pages.summary")).keepingSummary());

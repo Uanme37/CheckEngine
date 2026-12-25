@@ -32,6 +32,7 @@ final class StripMineCli {
             Path mods = pack.modsFolder();
             Path game = mods.getParent();
             Path folder = game.resolve("checkengine");
+            if ((args.length < 3 || !args[2].equals("status")) && CheckEngineCli.gameRunning(folder)) return 2;
             if (args.length > 2 && args[2].equals("start")) {
                 // Scripted start: the game is closed and the crash happens while loading.
                 List<String> configs = ConfigStrip.suspects(game, folder);
@@ -46,6 +47,7 @@ final class StripMineCli {
                         : StripMine.crashTitle(game, 0), true, true);
                 System.out.println(checkengine.core.text.Lang.get("cli.find.started", s.disabled().size(),
                         s.suspects().size()));
+                worlds();
                 return 0;
             }
             if (args.length > 2 && args[2].equals("replan")) {
@@ -62,7 +64,12 @@ final class StripMineCli {
             }
             if (args.length > 2 && args[2].equals("stop")) {
                 State s = StripMine.stop(mods, folder);
-                System.out.println(s == null ? checkengine.core.text.Lang.get("cli.find.not_running") : "Stopped. Every mod is back on.");
+                if (s == null) {
+                    var damaged = StripMine.damagedNotes(game);
+                    System.out.println(damaged.isEmpty() ? checkengine.core.text.Lang.get("cli.find.not_running")
+                            : damaged.get(0).title() + ". " + damaged.get(0).fix());
+                }
+                else stopped(s);
                 return 0;
             }
             return new StripMineCli().walk(game, mods, folder);
@@ -84,25 +91,24 @@ final class StripMineCli {
         while (s.active()) {
             System.out.println();
             System.out.println("=== Round " + s.round() + " (about " + s.roundsLeft() + " to go) ===");
-            System.out.println(s.disabled().size() + (s.configs() ? " config files are back to their old versions"
-                    : " mods are switched off") + " for this test, " + s.suspects().size()
-                    + " are still suspects.");
+            System.out.println(offLine(s.disabled().size(), s.suspects().size(), s.configs()));
+            if (!s.configs()) worlds();
             System.out.println(s.startup()
                     ? "Launch the modpack now. If it crashes, or once it reaches the title screen, close it and come back."
                     : "Launch the modpack and do what made it crash before. Then close it and come back.");
             String answer = ask("Press Enter when you're done (or type stop to put everything back): ");
             if (answer.equals("stop")) {
-                StripMine.stop(mods, folder);
-                System.out.println("Stopped. Every mod is back on.");
+                stopped(StripMine.stop(mods, folder));
                 return 0;
             }
+            // the round is read, and the next one set up, only once that game is really gone (0.31.2)
+            if (CheckEngineCli.gameRunning(folder)) continue;
             State before = s;
             s = StripMine.advance(game, mods, folder, null);
             if (s.active() && s.round() == before.round()) {
                 String c = ask("Did it crash? (y = it crashed, n = no crash, stop = put everything back): ");
                 if (c.equals("stop")) {
-                    StripMine.stop(mods, folder);
-                    System.out.println("Stopped. Every mod is back on.");
+                    stopped(StripMine.stop(mods, folder));
                     return 0;
                 }
                 if (c.equals("y") || c.equals("n")) {
@@ -115,10 +121,31 @@ final class StripMineCli {
         return s.status() == Status.FOUND ? 1 : 0;
     }
 
+    private static void stopped(State s) {
+        System.out.println(s.disabled().isEmpty() ? "Stopped. Every mod is back on."
+                : "Stopped. " + checkengine.core.text.Lang.get("window.result.still_off", String.join(", ", s.disabled())));
+        String edits = ConfigStrip.editsKeptIn(s);
+        if (edits != null) System.out.println(checkengine.core.text.Lang.get("window.result.edits_kept", edits));
+    }
+
+    /** A world played in a round loses what the switched-off mods have in it, for good (0.31.1). */
+    private static void worlds() {
+        System.out.println(checkengine.core.text.Lang.get("window.find.world.1"));
+        System.out.println(checkengine.core.text.Lang.get("window.find.world.2"));
+    }
+
+    /** "12 mods are switched off for this test, 24 are still suspects." */
+    static String offLine(int off, int suspects, boolean configs) {
+        return off + (configs ? off == 1 ? " mod settings file is back to its old version" : " mod settings files are back to their old versions"
+                : off == 1 ? " mod is switched off" : " mods are switched off")
+                + " for this test, " + suspects + (suspects == 1 ? " is still a suspect." : " are still suspects.");
+    }
+
     private State begin(Path game, Path mods, Path folder) throws IOException {
         System.out.println(checkengine.core.text.Lang.get("cli.find.what_it_does"));
         System.out.println("You launch the modpack once per round; a 400-mod modpack takes about 9 rounds.");
         System.out.println("Nothing is deleted: mods are renamed to .disabled and switched back on at the end.");
+        worlds();
         String crash = StripMine.crashTitle(game, 0);
         if (crash != null) System.out.println("The crash it's looking for: " + crash);
         String when = ask("Does it crash while loading, before the title screen? (y/n): ");
@@ -133,7 +160,7 @@ final class StripMineCli {
         // No mod changed since the pack last worked, but several configs did: search those instead.
         List<String> configs = ConfigStrip.suspects(game, folder);
         if (!configs.isEmpty()) {
-            System.out.println("No mod changed since the modpack last worked, but " + configs.size() + " config files did: "
+            System.out.println("No mod changed since the modpack last worked, but " + configs.size() + " mod settings files did: "
                     + "searching those. Your versions all come back at the end.");
             return ConfigStrip.start(game, folder, configs, crash == null ? "the crash" : crash, when.equals("y"), true);
         }
@@ -148,14 +175,14 @@ final class StripMineCli {
             System.out.println("FOUND IT: " + s.found());
             System.out.println("With its version from when the modpack last worked, the modpack doesn't crash.");
             System.out.println(checkengine.core.text.Lang.get("cli.find.fix_config"));
-            System.out.println("Every config file is back as you had it.");
+            System.out.println("Every mod settings file is back as you had it.");
             s.notes().forEach(n -> System.out.println("  " + n));
             return;
         }
         if (s.status() == Status.FOUND) {
             System.out.println("FOUND IT: " + s.found());
             System.out.println("With it switched off the modpack doesn't crash" + (s.crash().isEmpty() ? "" : " (" + s.crash() + ")") + ".");
-            System.out.println("Fix: update it, or remove it. If it's the newest version, send the crash report to its author.");
+            System.out.println("Fix: update it, or remove it. If it's the newest version, make a help file and send that to its author.");
         } else if (s.status() == Status.STUCK) {
             System.out.println(checkengine.core.text.Lang.get("cli.find.stuck"));
             s.suspects().forEach(f -> System.out.println("  " + f));

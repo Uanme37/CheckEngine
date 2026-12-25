@@ -25,6 +25,15 @@ public record PackFolder(Path modsFolder, ScanOptions options, String source) {
     public static PackFolder locate(Path path, Side side) throws IOException {
         Path root = path.toAbsolutePath().normalize();
         if (!Files.isDirectory(root)) throw new IOException("Not a folder: " + root);
+        if (!Files.isDirectory(root.resolve("mods"))) {
+            // a Prism instance folder: the game's own files are one folder down (0.31.1)
+            for (String inner : List.of("minecraft", ".minecraft")) {
+                if (Files.isDirectory(root.resolve(inner).resolve("mods"))) {
+                    root = root.resolve(inner);
+                    break;
+                }
+            }
+        }
         Path mods = root;
         if (Files.isDirectory(root.resolve("mods"))) {
             mods = root.resolve("mods");

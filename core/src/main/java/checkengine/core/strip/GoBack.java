@@ -137,8 +137,8 @@ public final class GoBack {
                     + " that worked");
             if (removed > 0) parts.add("put back " + count((int) removed, "removed mod"));
             long added = configs.stream().filter(c -> c.kind() == ConfigCheckpoint.Kind.ADDED).count();
-            if (configs.size() > added) parts.add("put back " + count((int) (configs.size() - added), "config file"));
-            if (added > 0) parts.add("move away " + count((int) added, "new config file"));
+            if (configs.size() > added) parts.add("put back " + count((int) (configs.size() - added), "mod settings file"));
+            if (added > 0) parts.add("move away " + count((int) added, "new mod settings file"));
             if (parts.isEmpty()) return "Nothing to go back to.";
             String s = String.join(", ", parts);
             return Character.toUpperCase(s.charAt(0)) + s.substring(1);
@@ -165,6 +165,11 @@ public final class GoBack {
     }
 
     private GoBack() {}
+
+    /** A line of the plan ({@link Plan#lines}) that only counts when the configs go back too. */
+    public static boolean aboutConfigs(String line) {
+        return line.startsWith("Can't keep your edit") || line.matches("(Put back|Bring back|Move away) (config|defaultconfigs|kubejs)/.*");
+    }
 
     /** What Go back would do now. Empty when there's no last good launch. */
     public static Plan plan(Path gameDir, Path checkEngineFolder) throws IOException {
@@ -196,7 +201,7 @@ public final class GoBack {
                     c.to())) continue;
             // A switched-off jar is only "the old version" while it is still the file that worked: one changed in
             // place since then (another size or SHA-1 than was kept) is never switched back on (0.27).
-            Path offJar = mods.resolve(old.file() + StripMine.DISABLED);
+            Path offJar = StripMine.offFile(mods, old.file());
             boolean switchedOff = newJar == null && Files.isRegularFile(offJar)
                     && !KeptJars.changedSinceKept(checkEngineFolder, old.file(), offJar);
             if (KeptJars.usable(checkEngineFolder, old.file()) != null || switchedOff) {
@@ -206,7 +211,11 @@ public final class GoBack {
             }
         }
         List<String> rewritten = new ArrayList<>();
-        List<ConfigCheckpoint.Change> configs = ConfigCheckpoint.changes(gameDir, checkEngineFolder, rewritten);
+        List<ConfigCheckpoint.Change> configs = new ArrayList<>();
+        for (ConfigCheckpoint.Change c : ConfigCheckpoint.changes(gameDir, checkEngineFolder, rewritten)) {
+            if (ConfigCheckpoint.canGoBack(checkEngineFolder, c)) configs.add(c);
+            else notKept.add(c.path()); // its kept copy is damaged or gone (0.31.2)
+        }
         Map<String, String> names = new java.util.HashMap<>();
         for (String j : turnOff) {
             ModJar jar = jars.get(j);
@@ -250,15 +259,17 @@ public final class GoBack {
         List<String> putIn = new ArrayList<>();
         List<String> on = new ArrayList<>();
         for (Restore r : plan.restore()) {
-            boolean switchedOff = r.newJar() == null && Files.isRegularFile(mods.resolve(r.oldJar() + StripMine.DISABLED))
+            Path offJar = StripMine.offFile(mods, r.oldJar());
+            boolean switchedOff = r.newJar() == null && Files.isRegularFile(offJar)
                     && !Files.exists(mods.resolve(r.oldJar()))
-                    && !KeptJars.changedSinceKept(checkEngineFolder, r.oldJar(), mods.resolve(r.oldJar() + StripMine.DISABLED));
+                    && !KeptJars.changedSinceKept(checkEngineFolder, r.oldJar(), offJar);
             if (switchedOff) on.add(r.oldJar());
             else if (KeptJars.usable(checkEngineFolder, r.oldJar()) != null) putIn.add(r.oldJar());
         }
         // A Go back that was never put back: this one adds to its record, so Put it back still undoes both. (A second
         // record used to replace the first, and the first Go back's mods could no longer be put back.) Its configs
         // already went back to when it worked: this time only the mods do.
+        if (damaged(checkEngineFolder)) retire(checkEngineFolder); // kept under another name
         Properties earlier = load(checkEngineFolder.resolve(FILE));
         boolean earlierConfigs = earlier != null && earlier.getProperty("configs") != null;
         boolean withConfigs = configs && !plan.configs().isEmpty() && !earlierConfigs;
@@ -310,7 +321,7 @@ public final class GoBack {
 
         List<String> locked = StripMine.switchOff(mods, off);
         List<String> later = new ArrayList<>();
-        for (String f : on) StripMine.rename(mods.resolve(f + StripMine.DISABLED), mods.resolve(f));
+        for (String f : on) StripMine.switchOn(mods, f);
         for (String f : putIn) {
             Path kept = KeptJars.usable(checkEngineFolder, f);
             if (kept == null) continue;
@@ -427,7 +438,21 @@ public final class GoBack {
     public static void applyPendingConfigs(Path gameDir, Path checkEngineFolder) {
         Path file = checkEngineFolder.resolve(FILE);
         Properties p = load(file);
-        if (p == null || !"true".equals(p.getProperty("configs_pending"))) return;
+        if (p == null) return;
+        if (p.getProperty(CONFIGS_BACK) != null) {
+            // Put it back, pressed in the last game: the player's configs, before any mod reads them
+            try {
+                Path undo = inside(gameDir, p.getProperty("configs"));
+                if (undo != null && configsBack(gameDir, checkEngineFolder, p, undo, new ArrayList<>())) return; // the rest next start
+                for (String k : List.of("configs", "added_configs", CONFIGS_BACK)) p.remove(k);
+                if (noMods(p)) Files.deleteIfExists(file); // our own record, done
+                else store(file, p);
+            } catch (IOException | RuntimeException ignored) {
+                // tried again next start
+            }
+            return;
+        }
+        if (!"true".equals(p.getProperty("configs_pending"))) return;
         try {
             Path undo = inside(gameDir, p.getProperty("configs"));
             if (undo != null) ConfigCheckpoint.restore(gameDir, checkEngineFolder, undo);
@@ -450,7 +475,7 @@ public final class GoBack {
     }
 
     /** A path from one of Check Engine's own files, only when it stays inside {@code dir} (never "../.."). */
-    static Path inside(Path dir, String name) {
+    public static Path inside(Path dir, String name) {
         if (name == null || name.isBlank()) return null;
         Path base = dir.toAbsolutePath().normalize();
         Path p = base.resolve(name).normalize();
@@ -459,7 +484,26 @@ public final class GoBack {
 
     /** Whether there's a Go back to put back. */
     public static boolean done(Path checkEngineFolder) {
-        return Files.isRegularFile(checkEngineFolder.resolve(FILE));
+        Path file = checkEngineFolder.resolve(FILE);
+        if (!Files.isRegularFile(file)) return false;
+        Properties p = load(file);
+        return p == null || p.getProperty(CONFIGS_BACK) == null || !noMods(p); // put back already, only the configs wait
+    }
+
+    /** Record key: Put it back was pressed while the game ran, the configs go back at the next start (0.31.2). */
+    private static final String CONFIGS_BACK = "configs_put_back";
+
+    private static boolean noMods(Properties p) {
+        for (String k : List.of("off", "in", "on")) if (!split(p.getProperty(k)).isEmpty()) return false;
+        return true;
+    }
+
+    /** Whether the record is there but says nothing (emptied, cut off): what is off can only be listed (0.31.2). */
+    public static boolean damaged(Path checkEngineFolder) {
+        Path file = checkEngineFolder.resolve(FILE);
+        if (!Files.isRegularFile(file)) return false;
+        Properties p = load(file);
+        return p == null || p.getProperty("time") == null && p.getProperty("configs") == null && noMods(p);
     }
 
     /**
@@ -475,7 +519,7 @@ public final class GoBack {
         // "switch", like the rest of the game; what Go back put in can be an old version or a removed mod (2026-12-02)
         if (on > 0) parts.add("switch " + count(on, "mod") + " back on");
         if (old > 0) parts.add("switch off the " + count(old, "mod") + " Go back brought back");
-        if (plan.configs()) parts.add("put back your configs");
+        if (plan.configs()) parts.add("put back your mod settings");
         String s = String.join(", ", parts);
         return Character.toUpperCase(s.charAt(0)) + s.substring(1) + " (Go back ran "
                 + checkengine.core.ui.UiText.date(plan.time() == null ? "?" : plan.time()) + ")";
@@ -506,7 +550,7 @@ public final class GoBack {
         Set<String> inLater = new HashSet<>(lines(checkEngineFolder.resolve(PENDING_FILE)));
         List<String> on = new ArrayList<>(), off = new ArrayList<>();
         for (String f : names(mods, p.getProperty("off"))) {
-            boolean isOff = Files.isRegularFile(mods.resolve(f + StripMine.DISABLED)) && !Files.exists(mods.resolve(f));
+            boolean isOff = Files.isRegularFile(StripMine.offFile(mods, f)) && !Files.exists(mods.resolve(f));
             if (isOff || offLater.contains(f)) on.add(f);
         }
         for (String f : names(mods, p.getProperty("in"))) {
@@ -520,7 +564,7 @@ public final class GoBack {
             if (Files.isRegularFile(mods.resolve(f)) && !off.contains(f)) off.add(f);
         }
         Path undo = inside(gameDir, p.getProperty("configs"));
-        boolean configs = undo != null && ("true".equals(p.getProperty("configs_pending")) || Files.isDirectory(undo));
+        boolean configs = undo != null && p.getProperty(CONFIGS_BACK) == null && ("true".equals(p.getProperty("configs_pending")) || Files.isDirectory(undo));
         return new PutBackPlan(List.copyOf(on), List.copyOf(off), configs, p.getProperty("time"));
     }
 
@@ -557,7 +601,7 @@ public final class GoBack {
         List<String> out = new ArrayList<>();
         for (String f : plan.off()) out.add("Switch off: " + nameIn(mods, f));
         for (String f : plan.on()) out.add("Switch back on: " + nameIn(mods, f));
-        if (plan.configs()) out.add("Put back your configs");
+        if (plan.configs()) out.add("Put back your mod settings");
         return out;
     }
 
@@ -566,7 +610,7 @@ public final class GoBack {
      * that one jar only (a screen asks), in either metadata file: the name is what is wanted, not the version.
      */
     private static String nameIn(Path mods, String f) {
-        Path jar = Files.isRegularFile(mods.resolve(f)) ? mods.resolve(f) : mods.resolve(f + StripMine.DISABLED);
+        Path jar = Files.isRegularFile(mods.resolve(f)) ? mods.resolve(f) : StripMine.offFile(mods, f);
         if (!Files.isRegularFile(jar)) return f;
         try {
             for (boolean legacy : new boolean[] {true, false}) {
@@ -689,7 +733,8 @@ public final class GoBack {
      */
     public static boolean tidy(Path gameDir, Path checkEngineFolder, boolean startedFineAfterChange) {
         try {
-            if (!done(checkEngineFolder)) return false;
+            if (!done(checkEngineFolder) || damaged(checkEngineFolder)) return false;
+            if (load(checkEngineFolder.resolve(FILE)).getProperty(CONFIGS_BACK) != null) return false; // the configs still wait
             if (startedFineAfterChange) return retire(checkEngineFolder);
             PutBackPlan plan = putBackPlan(gameDir, checkEngineFolder);
             return plan != null && plan.isEmpty() && retire(checkEngineFolder);
@@ -741,12 +786,28 @@ public final class GoBack {
      * goes on the switch-off list for the next start, the way Go back does it (StripMine.applyPending).
      */
     public static PutBackResult putBackNow(Path gameDir, Path checkEngineFolder) throws IOException {
+        return putBackNow(gameDir, checkEngineFolder, false);
+    }
+
+    /** In a running game mods save their configs as it closes: with {@code gameRunning} configs wait for the next start. */
+    public static PutBackResult putBackNow(Path gameDir, Path checkEngineFolder, boolean gameRunning) throws IOException {
         Path mods = gameDir.resolve("mods");
         Path file = checkEngineFolder.resolve(FILE);
+        if (damaged(checkEngineFolder)) {
+            List<String> off = StripMine.allOff(mods);
+            retire(checkEngineFolder); // said now; kept under another name
+            List<String> say = new ArrayList<>(List.of(checkengine.core.text.Lang.get("undo.damaged") + "."));
+            if (!off.isEmpty()) {
+                say.add(checkengine.core.text.Lang.get("undo.damaged.off", String.join(", ", off)));
+                say.add(checkengine.core.text.Lang.get("undo.damaged.fix"));
+            }
+            return new PutBackResult(List.of(), List.of(), say, say);
+        }
         Properties p = load(file);
         if (p == null) return PutBackResult.NOTHING;
         PutBackPlan plan = putBackPlan(gameDir, checkEngineFolder);
         if (plan != null && plan.isEmpty()) {
+            if (p.getProperty(CONFIGS_BACK) != null) return PutBackResult.NOTHING; // its configs still wait
             // nothing on the record can be moved: the modpack on disk stays as it is, so this start still counts
             retire(checkEngineFolder);
             return PutBackResult.NOTHING;
@@ -790,7 +851,7 @@ public final class GoBack {
             }
         }
         for (String f : off) {
-            Path offJar = mods.resolve(f + StripMine.DISABLED), live = mods.resolve(f);
+            Path offJar = StripMine.offFile(mods, f), live = mods.resolve(f);
             try {
                 if (!Files.isRegularFile(offJar)) continue; // not off (any more): nothing to do
                 String name = nameIn(mods, f);
@@ -810,46 +871,63 @@ public final class GoBack {
         int configsBack = out.size();
         boolean configsLeft = false;
         Path undo = inside(gameDir, p.getProperty("configs"));
-        if (undo != null && !"true".equals(p.getProperty("configs_pending"))) {
-            Path replaced = ConfigCheckpoint.undoFolder(checkEngineFolder).resolveSibling(
-                    ConfigCheckpoint.undoFolder(checkEngineFolder).getFileName() + "-before-put-back");
-            // configs Go back brought back that the player had removed: move them aside, nothing deleted
-            for (String c : split(p.getProperty("added_configs"))) {
-                Path live = inside(gameDir, c);
-                if (live == null || !Files.isRegularFile(live)) continue;
-                moveAside(live, replaced.resolve(c));
-            }
-            if (Files.isDirectory(undo)) {
-                try (var s = Files.walk(undo)) {
-                    for (Path f : s.filter(Files::isRegularFile).toList()) {
-                        String rel = undo.relativize(f).toString().replace('\\', '/');
-                        Path live = inside(gameDir, rel);
-                        if (live == null) continue;
-                        try {
-                            // what's there now (changed since Go back) goes aside first: nothing is overwritten
-                            if (Files.isRegularFile(live)) moveAside(live, replaced.resolve(rel));
-                            Files.createDirectories(live.getParent());
-                            Files.move(f, live);
-                            out.add("Put back your " + rel);
-                        } catch (IOException e) {
-                            configsLeft = true;
-                        }
-                    }
-                }
-            }
+        // Still waiting for the next start: nothing went back yet, unless one locked file held up the rest (0.31.1)
+        boolean waiting = "true".equals(p.getProperty("configs_pending"));
+        boolean configsLater = gameRunning && undo != null && Files.isDirectory(undo);
+        if (configsLater) {
+            // mods save their settings as the game closes, over whatever is put back now (0.31.2)
+            nextStart.add("Your mod settings go back at the next start");
+            out.add("Will put your mod settings back at the next start (a running mod would write over them)");
+        } else if (undo != null && (!waiting || Files.isDirectory(undo))) {
+            configsLeft = configsBack(gameDir, checkEngineFolder, p, undo, out);
         }
-        if (leftIn.isEmpty() && leftOn.isEmpty() && leftOff.isEmpty() && !configsLeft) {
+        if (leftIn.isEmpty() && leftOn.isEmpty() && leftOff.isEmpty() && !configsLeft && !configsLater) {
             Files.deleteIfExists(file); // our own record, not a player file
         } else { // keep what's left, so a second Put it back can finish it
             p.setProperty("in", String.join("|", leftIn));
             p.setProperty("on", String.join("|", leftOn));
             p.setProperty("off", String.join("|", leftOff));
-            if (!configsLeft) p.remove("configs");
+            if (configsLater) p.setProperty(CONFIGS_BACK, "true");
+            else if (!configsLeft) p.remove("configs");
+            p.remove("configs_pending"); // put back: the next start must not go back again
             store(file, p);
         }
-        if (out.size() > configsBack) now.add("Put back your configs");
-        if (configsLeft) left.add("Some configs could not be put back");
+        if (out.size() > configsBack) now.add("Put back your mod settings");
+        if (configsLeft) left.add("Some mod settings could not be put back");
         return new PutBackResult(List.copyOf(now), List.copyOf(nextStart), List.copyOf(left), out);
+    }
+
+    /** The player's configs from before Go back in place again. True when some couldn't be put back. */
+    private static boolean configsBack(Path gameDir, Path checkEngineFolder, Properties p, Path undo, List<String> out)
+            throws IOException {
+        boolean configsLeft = false;
+        Path replaced = ConfigCheckpoint.undoFolder(checkEngineFolder).resolveSibling(
+                ConfigCheckpoint.undoFolder(checkEngineFolder).getFileName() + "-before-put-back");
+        // configs Go back brought back that the player had removed: move them aside, nothing deleted
+        for (String c : split(p.getProperty("added_configs"))) {
+            Path live = inside(gameDir, c);
+            if (live == null || !Files.isRegularFile(live)) continue;
+            moveAside(live, replaced.resolve(c));
+        }
+        if (Files.isDirectory(undo)) {
+            try (var s = Files.walk(undo)) {
+                for (Path f : s.filter(Files::isRegularFile).toList()) {
+                    String rel = undo.relativize(f).toString().replace('\\', '/');
+                    Path live = inside(gameDir, rel);
+                    if (live == null) continue;
+                    try {
+                        // what's there now (changed since Go back) goes aside first: nothing is overwritten
+                        if (Files.isRegularFile(live)) moveAside(live, replaced.resolve(rel));
+                        Files.createDirectories(live.getParent());
+                        Files.move(f, live);
+                        out.add("Put back your " + rel);
+                    } catch (IOException e) {
+                        configsLeft = true;
+                    }
+                }
+            }
+        }
+        return configsLeft;
     }
 
     /**
@@ -961,7 +1039,8 @@ public final class GoBack {
         }
     }
 
-    private static void moveAside(Path live, Path aside) throws IOException {
+    /** Moves a file to {@code aside}, or next to it ("x.toml.2") when that name is taken: nothing is written over. */
+    static void moveAside(Path live, Path aside) throws IOException {
         Files.createDirectories(aside.getParent());
         Path to = aside;
         for (int i = 2; Files.exists(to); i++) to = aside.resolveSibling(aside.getFileName() + "." + i);

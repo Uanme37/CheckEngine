@@ -32,6 +32,13 @@ class LoadCrash26Test {
         assertEquals("demogadgets", CrashLines.culprit(REPORT));
     }
 
+    /** "Bootstrap" is how 26.1 heads such a report: the search then takes the title screen itself for "no crash". */
+    @Test
+    void itIsACrashWhileLoading() {
+        assertEquals(true, checkengine.core.strip.StripMine.isStartupCrash("Bootstrap"));
+        assertEquals(false, checkengine.core.strip.StripMine.isStartupCrash("Ticking entity"));
+    }
+
     @Test
     void checkEngineItselfIsNeverTheCulpritFromThatLine() {
         assertEquals(null, CrashLines.culprit(REPORT.replace("Demo Gadgets (demogadgets)", "Check Engine (checkengine)")));

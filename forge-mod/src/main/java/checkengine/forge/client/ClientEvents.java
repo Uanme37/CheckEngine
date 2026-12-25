@@ -100,7 +100,7 @@ public final class ClientEvents {
     @SubscribeEvent
     public static void onServerAboutToStart(net.minecraftforge.event.server.ServerAboutToStartEvent event) {
         try {
-            checkengine.core.scan.WorldSteps.joining();
+            checkengine.core.scan.WorldSteps.worldOpens(BootCheck.outputFolder());
         } catch (Throwable t) {
             // never the reason the game stops
         }

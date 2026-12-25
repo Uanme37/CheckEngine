@@ -63,8 +63,8 @@ public final class ScreenHelp {
                 + "names the mod that was running when it crashed. That mod isn't always the cause.");
         SCREENS.put("Crash Help/Changed", "What's different since the modpack last started and closed normally. A crash "
                 + "right after a change is usually caused by that change.");
-        SCREENS.put("Crash Help/Get help", "How to ask someone for help. The buttons below make a message to paste or a zip with the logs. Names, "
-                + "addresses and logins are removed from the copy, and nothing is sent anywhere.");
+        SCREENS.put("Crash Help/Get help", "How to ask someone for help. The buttons below make a message to paste or a zip with the logs. "
+                + "Check Engine removes the player names, Windows names, server addresses and logins it recognises. Look it over before you share it. Nothing is sent anywhere.");
         SCREENS.put("Modpack Health", "Check Engine's own screen: how your modpack is doing, even when nothing is wrong.");
         SCREENS.put("Modpack Health/Health", "How long the game took to start, and your last launches. If a start gets much "
                 + "slower, it shows what changed before it.");

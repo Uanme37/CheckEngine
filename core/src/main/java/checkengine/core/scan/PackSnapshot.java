@@ -37,7 +37,18 @@ public record PackSnapshot(String time, String minecraft, String loader, Map<Str
      */
     public static final String STARTED = "started";
 
-    public record Entry(String name, String version, String file) {}
+    /**
+     * Inside the file: how many mods it lists (0.31.2). Another number of them, or no time (the last line), means the
+     * file was cut off or damaged: then there is no list, or every mod it lost would look newly added.
+     */
+    private static final String COUNT = "count";
+
+    public record Entry(String name, String version, String file) {
+        public Entry {
+            name = checkengine.core.model.Clean.line(name, checkengine.core.model.Clean.NAME);
+            version = checkengine.core.model.Clean.line(version, checkengine.core.model.Clean.VERSION);
+        }
+    }
 
     /** The pack as it is on disk now (top-level mods only; when a mod is there twice, the newest counts). */
     public static PackSnapshot of(List<ModJar> jars, ScanOptions options) {
@@ -69,11 +80,14 @@ public record PackSnapshot(String time, String minecraft, String loader, Map<Str
         if (startedMillis >= 0) p.setProperty(STARTED, Long.toString(startedMillis));
         if (minecraft != null) p.setProperty("minecraft", minecraft);
         if (loader != null) p.setProperty("loader", loader);
+        p.setProperty(COUNT, Integer.toString(mods.size()));
         mods.forEach((id, e) -> p.setProperty("mod." + id, e.version() + "|" + e.file() + "|" + e.name()));
         Files.createDirectories(checkEngineFolder);
-        try (Writer out = Files.newBufferedWriter(checkEngineFolder.resolve(fileName), StandardCharsets.UTF_8)) {
+        Path tmp = checkEngineFolder.resolve(fileName + ".tmp");
+        try (Writer out = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
             PropertiesFile.store(p, out, "Check Engine: the mods of the last launch that worked");
         }
+        Files.move(tmp, checkEngineFolder.resolve(fileName), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
     /** The last good launch saved in this folder, or null if there isn't one (or it can't be read). */
@@ -97,7 +111,24 @@ public record PackSnapshot(String time, String minecraft, String loader, Map<Str
             if (parts.length < 3) continue;
             mods.put(key.substring(4), new Entry(parts[2], parts[0], parts[1]));
         }
-        return new PackSnapshot(p.getProperty("time", "?"), p.getProperty("minecraft"), p.getProperty("loader"), mods);
+        String count = p.getProperty(COUNT);
+        if (p.getProperty("time") == null || count != null && !count.strip().equals(Integer.toString(mods.size()))) return null;
+        return new PackSnapshot(p.getProperty("time"), p.getProperty("minecraft"), p.getProperty("loader"), mods);
+    }
+
+    /**
+     * When the last start that worked was, if an older version wrote it: one that keeps no start time in the file and
+     * knows nothing of a save that waits for the next start. -1 when this version wrote it, or there is none.
+     */
+    static long writtenByOlder(Path checkEngineFolder) {
+        Properties p = new Properties();
+        try (Reader in = Files.newBufferedReader(checkEngineFolder.resolve(FILE), StandardCharsets.UTF_8)) {
+            p.load(in);
+            return p.getProperty(STARTED) != null ? -1 : LocalDateTime.parse(p.getProperty("time"))
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        } catch (IOException | RuntimeException e) {
+            return -1;
+        }
     }
 
     /**

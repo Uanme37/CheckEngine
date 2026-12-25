@@ -2,7 +2,6 @@ package checkengine.early;
 
 import checkengine.core.intercept.LaunchIntercept;
 import checkengine.core.intercept.SetupCheck;
-import checkengine.core.model.ModInfo;
 import checkengine.core.model.ModJar;
 import checkengine.core.model.Side;
 import checkengine.core.scan.EarlyHandoff;
@@ -21,7 +20,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -85,11 +83,17 @@ public class EarlyCheck implements IDependencyLocator {
             repeat = LaunchIntercept.repeatCrash(FMLPaths.GAMEDIR.get(), folder, snapshot(mods));
             rules = DependencyRules.check(mods, Map.of());
         }
+        // a search whose last round crashed before the title screen: go on or stop, before the loader has its say (0.31.4)
+        if (repeat != null && repeat.level() == LaunchIntercept.Level.ROUND) {
+            intercept(repeat, folder);
+            repeat = null;
+        }
         Report scan = null;
         if (!rules.isEmpty()) {
             // Forge may not have added the mods packed inside other jars yet: count them too before saying anything.
-            scan = waitForScan();
-            if (scan == null) {
+            // Only the jars have to be read for that, not the whole scan (0.31.3).
+            List<ModJar> jars = waitForJars();
+            if (jars == null) {
                 // Without the scan, mods packed inside other jars (Kotlin for Forge, Puzzles Access API...) look
                 // missing. Not sure means not saying "won't start": never be the reason a pack doesn't load.
                 LOGGER.warn("Check Engine: the mods folder scan didn't finish in time, so possible problems are only logged: {}",
@@ -98,7 +102,10 @@ public class EarlyCheck implements IDependencyLocator {
                 else settings(folder, 17);
                 return;
             }
-            rules = DependencyRules.check(mods, nestedMods(scan));
+            rules = DependencyRules.check(mods, checkengine.core.scan.PackedIn.versions(
+                    jars.stream().flatMap(j -> j.nestedMods().stream()).toList()));
+            // something will really stop the game: the whole scan says what to do about it
+            if (!rules.isEmpty()) scan = waitForScan();
         }
         if (rules.isEmpty()) {
             // only what was checked (0.27): Forge's own requirement rules, not the mods' code
@@ -143,7 +150,7 @@ public class EarlyCheck implements IDependencyLocator {
     }
 
     private static void intercept(LaunchIntercept.Message message, Path folder) {
-        if (message == null || FMLLoader.getDist() != Dist.CLIENT || !LaunchIntercept.enabled(folder)) return;
+        if (message == null || FMLLoader.getDist() != Dist.CLIENT || !LaunchIntercept.enabled(folder, message)) return;
         if (!LaunchIntercept.shows(message, FMLPaths.GAMEDIR.get())) return;
         LOGGER.warn("Check Engine: {}", message.toText().replace('\n', ' '));
         LaunchIntercept.Choice choice = LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get());
@@ -167,15 +174,6 @@ public class EarlyCheck implements IDependencyLocator {
             }
         }
         return new PackSnapshot(LocalDateTime.now().withNano(0).toString(), null, null, out);
-    }
-
-    /** Mod ids packed inside other jars (jar-in-jar), with their versions, from Check Engine's own scan. */
-    private static Map<String, String> nestedMods(Report scan) {
-        Map<String, String> out = new HashMap<>();
-        for (ModJar jar : scan.jars()) {
-            for (ModInfo m : jar.nestedMods()) out.putIfAbsent(m.modId(), m.version());
-        }
-        return out;
     }
 
     /** Service jars in the mods folder other than this one (e.g. Sinytra Connector) can add mods after we run. */
@@ -203,8 +201,19 @@ public class EarlyCheck implements IDependencyLocator {
         }
     }
 
+    /** Every jar of the mods folder as Check Engine read it: the first part of the scan. */
+    private static final CompletableFuture<List<ModJar>> JARS = new CompletableFuture<>();
+
+    private static List<ModJar> waitForJars() {
+        try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.holding("waiting for the packed-in mods")) {
+            return JARS.get(30, TimeUnit.SECONDS); // a big pack on a busy disk can take a while
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static Report waitForScan() {
-        try {
+        try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.holding("waiting for the mods folder scan")) {
             return EarlyHandoff.scan().get(30, TimeUnit.SECONDS); // a big pack on a busy disk can take a while
         } catch (Exception e) {
             return null;
@@ -221,22 +230,28 @@ public class EarlyCheck implements IDependencyLocator {
             lines.add("FIX: " + f.fix());
         }
         Files.createDirectories(report.getParent());
-        Files.write(report, lines, StandardCharsets.UTF_8);
+        Files.writeString(report, LaunchIntercept.noFolders(report.toAbsolutePath().getParent().getParent(),
+                String.join("\n", lines) + "\n"), StandardCharsets.UTF_8);
     }
 
     /** The same scan the in-game popup and Check Pack.bat use, started now so it's ready by the title screen. */
     private static void startPackScan() {
-        if (EarlyHandoff.scan() != null) return;
+        if (EarlyHandoff.scan() != null) {
+            EarlyHandoff.scan().thenAccept(r -> JARS.complete(r == null ? null : r.jars()));
+            return;
+        }
         EarlyHandoff.offer(CompletableFuture.supplyAsync(() -> {
             try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.background("mods folder scan")) {
                 Side side = FMLLoader.getDist() == Dist.CLIENT ? Side.CLIENT : Side.SERVER;
                 ScanOptions found = PackFolder.locate(FMLPaths.GAMEDIR.get(), side).options();
                 ScanOptions options = new ScanOptions(side, FMLLoader.versionInfo().mcVersion(),
                         FMLLoader.versionInfo().forgeVersion(), found.clientOnlyFiles(), ScanOptions.Loader.FORGE);
-                return PackScanner.scan(FMLPaths.MODSDIR.get(), options);
+                return PackScanner.scan(FMLPaths.MODSDIR.get(), options, JARS::complete);
             } catch (IOException | RuntimeException e) {
                 LOGGER.error("Check Engine: modpack scan failed", e);
                 return null;
+            } finally {
+                JARS.complete(null); // the scan stopped before it got to them: nobody waits for nothing
             }
         }));
         EarlyHandoff.scan().thenAccept(EarlyCheck::sayReady);

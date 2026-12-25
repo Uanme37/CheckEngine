@@ -15,6 +15,8 @@ import java.util.regex.Pattern;
  */
 public final class NativeCrash {
     static final String OUTSIDE_JAVA = "outside-java";
+    /** The kind of "a mod's native code": Likely, and Sure once the file is found inside a mod's jar. */
+    static final String MOD_FILE = "mod-native";
 
     /** The first line of every hs_err_pid file. */
     public static final String MARKER = "A fatal error has been detected by the Java Runtime Environment";
@@ -42,7 +44,7 @@ public final class NativeCrash {
         String where = frame == null ? "" : " (it crashed in " + frame + ")";
         String noReport = "The game closed without a normal crash report, because it died outside Java" + where + ".";
         List<Finding> out = new ArrayList<>();
-        boolean notSure = false;
+        boolean notSure = false, likely = false;
 
         if (lower.contains("insufficient memory for the java runtime") || lower.contains("native memory allocation")
                 || lower.contains("out of memory error")) {
@@ -51,6 +53,11 @@ public final class NativeCrash {
                             + "is higher than this PC can spare right now.",
                     "Lower the game's memory a little (leave at least 3-4 GB for the system) and close other programs. On "
                             + "Windows, also make sure the page file is on (Automatic).", List.of()));
+        } else if (overlay(lib) != null) { // before the drivers: NVIDIA's overlay is an "nv" file too (0.31.3)
+            out.add(new Finding(Severity.ERROR, CODE, "An overlay program crashed the game (" + overlay(lib) + ")",
+                    noReport + " " + frame + " belongs to " + overlay(lib) + ", which draws on top of games.",
+                    "Turn off " + overlay(lib) + "'s in-game overlay for Minecraft, or close it while playing.",
+                    List.of()));
         } else if (gpu(lib) != null) {
             String vendor = gpu(lib);
             out.add(new Finding(Severity.ERROR, CODE, "Graphics driver crash (" + vendor + ")",
@@ -94,11 +101,6 @@ public final class NativeCrash {
                             + "driver is the usual cause." + shaders(lower),
                     "Update your graphics driver. If it still happens, try without shaders and any overlay programs "
                             + "(Discord, MSI Afterburner, OBS).", List.of()));
-        } else if (overlay(lib) != null) {
-            out.add(new Finding(Severity.ERROR, CODE, "An overlay program crashed the game (" + overlay(lib) + ")",
-                    noReport + " " + frame + " belongs to " + overlay(lib) + ", which draws on top of games.",
-                    "Turn off " + overlay(lib) + "'s in-game overlay for Minecraft, or close it while playing.",
-                    List.of()));
         } else if (lib.contains("asyncprofiler")) {
             out.add(new Finding(Severity.ERROR, CODE, "spark's profiler crashed the game",
                     noReport + " spark (the performance profiler mod) uses a native helper that some PCs don't like.",
@@ -121,14 +123,29 @@ public final class NativeCrash {
                     (modCode != null ? "Update or remove the mod that " + modCode + " belongs to. " : "")
                             + "Otherwise: lower the game's memory a little, turn off any CPU or RAM overclock, and use "
                             + "the Java the launcher picks.", List.of()));
+        } else if (antivirus(lib)) {
+            notSure = true;
+            out.add(new Finding(Severity.ERROR, CODE, "Crash in a security program's file (" + frame + ")",
+                    noReport + " " + frame + " looks like part of an antivirus, which looks into running programs.",
+                    "Update the antivirus, or add the game's folder and its Java to its exceptions. If that changes "
+                            + "nothing: " + CrashTranslator.findHint(), List.of()));
+        } else if (systemFile(lib) || fromSystemFolder(text, lib)) {
+            notSure = true;
+            out.add(new Finding(Severity.ERROR, CODE, "Crash in a file of the system or Java (" + frame + ")",
+                    noReport + " " + frame + " belongs to the system or to Java itself. Something handed it bad data; this "
+                            + "file alone doesn't say what." + (modCode == null ? "" : " The last Java code running was "
+                            + modCode + "."),
+                    "Update the graphics and sound drivers and the system, and close overlay programs. If it comes back: "
+                            + CrashTranslator.findHint(), List.of()));
         } else if (!lib.isEmpty() && !lib.matches("ntdll.*|kernel.*|ucrtbase.*|libc[.-].*|libc|libpthread.*"
                 + "|libsystem_.*|libdl.*|libm[.-].*|appkit|corefoundation|libobjc.*|libdispatch.*|ld-linux.*|libgtk.*")) {
+            likely = true;
             out.add(new Finding(Severity.ERROR, CODE, "A mod's native code crashed the game (" + frame + ")",
                     noReport + " " + frame + " isn't part of Minecraft or Java, so it's most likely a mod's own "
                             + "native code (physics, video, sound or performance mods ship these)."
                             + (modCode == null ? "" : " The last Java code running was " + modCode + "."),
                     "Update or remove the mod that comes with " + frame + ". "
-                            + CrashTranslator.findHint(), List.of()));
+                            + CrashTranslator.findHint(), List.of()).kind(MOD_FILE));
         } else {
             out.add(new Finding(Severity.ERROR, CODE, "The game crashed outside Java (" + signal + ")",
                     noReport + (modCode == null ? "" : " The last Java code running was " + modCode + "."),
@@ -137,7 +154,80 @@ public final class NativeCrash {
                     List.of()).kind(OUTSIDE_JAVA));
         }
         CrashTranslator.Explanation e = new CrashTranslator.Explanation("The game closed: " + signal, frame, out);
-        return notSure ? e.with(CrashTranslator.Confidence.NOT_SURE, List.of()) : e;
+        return notSure ? e.with(CrashTranslator.Confidence.NOT_SURE, List.of())
+                : likely ? e.with(CrashTranslator.Confidence.LIKELY, List.of()) : e;
+    }
+
+    /**
+     * The same answer when the modpack is known (0.31.3): the file that crashed is looked for inside the mods' jars.
+     * Found: Sure, and the fix names the jar. Only for a crash in a file nobody else owns, so it costs nothing else.
+     */
+    static CrashTranslator.Explanation inModpack(CrashTranslator.Explanation e, java.nio.file.Path modsFolder) {
+        if (e.findings().isEmpty() || !e.findings().get(0).is(MOD_FILE) || e.exception() == null) return e;
+        String jar = jarWith(modsFolder, e.exception());
+        if (jar == null) return e;
+        Finding f = e.findings().get(0);
+        List<Finding> all = new ArrayList<>(e.findings());
+        all.set(0, new Finding(f.severity(), f.code(), f.title(), f.detail() + " It is inside " + jar + ".",
+                "Update the mod in " + jar + ", or remove it if that doesn't help.", List.of(jar)).kind(MOD_FILE));
+        return new CrashTranslator.Explanation(e.description(), e.exception(), all, CrashTranslator.Confidence.SURE, List.of());
+    }
+
+    /** The jar in the mods folder that holds this native file, itself or in a jar packed inside it; null when none does. */
+    private static String jarWith(java.nio.file.Path modsFolder, String file) {
+        String end = file.toLowerCase(Locale.ROOT);
+        List<java.nio.file.Path> jars;
+        try (java.util.stream.Stream<java.nio.file.Path> s = java.nio.file.Files.list(modsFolder)) {
+            jars = s.filter(p -> p.getFileName().toString().endsWith(".jar")).sorted().toList();
+        } catch (java.io.IOException e) {
+            return null;
+        }
+        for (java.nio.file.Path jar : jars) {
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+                for (java.util.zip.ZipEntry z : java.util.Collections.list(zip.entries())) {
+                    if (isFile(z.getName(), end)) return jar.getFileName().toString();
+                    if (!z.getName().startsWith("META-INF/") || !z.getName().endsWith(".jar")) continue;
+                    try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(zip.getInputStream(z))) {
+                        for (java.util.zip.ZipEntry n; (n = in.getNextEntry()) != null; ) {
+                            if (isFile(n.getName(), end)) return jar.getFileName().toString();
+                        }
+                    }
+                }
+            } catch (java.io.IOException | RuntimeException ignored) {
+                // a jar that can't be read is reported elsewhere
+            }
+        }
+        return null;
+    }
+
+    private static boolean isFile(String entry, String file) {
+        return entry.substring(entry.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT).equals(file);
+    }
+
+    /** Files of Windows, of the C runtime or of Java itself: something handed them bad data. */
+    private static boolean systemFile(String lib) {
+        return lib.matches("(user32|gdi32|gdi32full|win32u|gdiplus|d3d\\w*|dxgi|dxcore|dcomp|dwmapi|opengl32|glu32|combase|ole32"
+                + "|oleaut32|rpcrt4|shell32|shlwapi|shcore|advapi32|sechost|bcrypt\\w*|crypt32|ws2_32|mswsock|dnsapi|iphlpapi"
+                + "|winhttp|wininet|mfplat|mf|mfreadwrite|mmdevapi|audioses|winmm|dsound|xaudio2\\w*|xinput\\w*|hid|setupapi"
+                + "|cfgmgr32|imm32|msctf|uxtheme|comctl32|comdlg32|propsys|powrprof|dbghelp|version|clbcatq|textinputframework"
+                + "|coremessaging|coreuicomponents|windows\\..*|java|net|nio|verify|zip|jli|jimage|instrument|management\\w*"
+                + "|extnet|jsvml|fontmanager|freetype|javajpeg|mlib_image|lcms|prefs|sunmscapi|jawt)\\.dll|.*\\.drv"
+                + "|lib(java|net|nio|verify|jli|jimage|instrument|awt\\w*|fontmanager)\\.(so|dylib)");
+    }
+
+    /** Known antivirus and security files that load themselves into other programs. */
+    private static boolean antivirus(String lib) {
+        return lib.matches("(asw|avg|snxhk|bdhkm|atcuf|mbae|sbiedll|klhk|ehook|umppc|ctiuser|hmpalert|tmmon|nahimic).*");
+    }
+
+    /** Whether the log's own list of loaded files has this one in a folder of the system. */
+    private static boolean fromSystemFolder(String text, String lib) {
+        if (lib.isEmpty()) return false;
+        for (String l : text.split("\n")) {
+            String s = l.strip().toLowerCase(Locale.ROOT).replace('\\', '/');
+            if (s.endsWith("/" + lib) && s.matches(".*(:/windows/|\\s/usr/lib|\\s/lib|\\s/system/library/).*")) return true;
+        }
+        return false;
     }
 
     /** The file named in "# Problematic frame:", e.g. "atio6axx.dll", or null. */
@@ -167,7 +257,8 @@ public final class NativeCrash {
             if (!m.find()) continue;
             String cls = m.group(1);
             if (cls.matches("(java|javax|jdk|sun|com\\.sun|org\\.lwjgl|net\\.minecraft|com\\.mojang|net\\.neoforged|"
-                    + "net\\.minecraftforge|cpw|org\\.spongepowered|it\\.unimi|com\\.google|io\\.netty)\\..*")) continue;
+                    + "net\\.minecraftforge|cpw|org\\.spongepowered|it\\.unimi|com\\.google|io\\.netty|org\\.joml|org\\.apache"
+                    + "|org\\.slf4j|com\\.ibm\\.icu|oshi|net\\.java|com\\.sun\\.jna)\\..*")) continue;
             String[] parts = cls.split("\\.");
             return String.join(".", java.util.Arrays.copyOf(parts, Math.min(3, parts.length - 1)));
         }
@@ -201,7 +292,7 @@ public final class NativeCrash {
         if (lib.startsWith("discordhook")) return "Discord";
         if (lib.startsWith("gameoverlayrenderer")) return "Steam";
         if (lib.startsWith("nvspcap")) return "NVIDIA's overlay (ShadowPlay)";
-        if (lib.startsWith("graphics-hook") || lib.contains("obs")) return "OBS";
+        if (lib.matches("graphics-hook.*|obs|obs[-_.\\d].*|libobs.*")) return "OBS";
         if (lib.startsWith("renderdoc")) return "RenderDoc";
         return null;
     }

@@ -54,7 +54,7 @@ public record Report(Path modsFolder, ScanOptions options, List<ModJar> jars, Li
     public String toText() {
         StringBuilder sb = new StringBuilder();
         sb.append("Check Engine report\n");
-        sb.append("Folder: ").append(modsFolder).append('\n');
+        sb.append("Folder: ").append(folder()).append('\n');
         sb.append("Checked as: ").append(switch (options.side()) {
             case CLIENT -> "client (player's game)";
             case SERVER -> "server";
@@ -66,7 +66,7 @@ public record Report(Path modsFolder, ScanOptions options, List<ModJar> jars, Li
         sb.append("Modpack health: ").append(health()).append('\n');
         if (changes != null && !changes.isEmpty()) {
             sb.append("Changed since it last worked (").append(changes.when()).append("):\n  ")
-                    .append(changes.summary().replace("\n", "\n  ")).append('\n');
+                    .append(changes.onScreen().replace("\n", "\n  ")).append('\n');
         }
         sb.append('\n');
         if (!roots.isEmpty()) {
@@ -79,10 +79,29 @@ public record Report(Path modsFolder, ScanOptions options, List<ModJar> jars, Li
                 if (p.certainty() != null) sb.append("   How sure: ").append(p.certainty()).append('\n');
                 sb.append("   Fix: ").append(p.fix()).append("\n\n");
             }
-            sb.append("Everything Check Engine found:\n\n");
+            List<Finding> rest = findings.stream().filter(f -> !told(f)).toList();
+            // said once: the root problems above already are the list of problems (0.31.4)
+            sb.append("In all: ").append(summary(findings)).append(".\n");
+            if (rest.isEmpty()) return sb.toString();
+            sb.append("What else Check Engine found:\n\n");
+            appendList(sb, rest);
+            return sb.toString();
         }
         appendFindings(sb, findings);
         return sb.toString();
+    }
+
+    /** Whether a root problem above already says this one. */
+    private boolean told(Finding f) {
+        return f.severity() == Finding.Severity.ERROR && roots.stream().anyMatch(r -> r.title().equals(f.title())
+                || !f.files().isEmpty() && r.files().containsAll(f.files()));
+    }
+
+    /** The mods folder without the Windows user name and without the name the player gave the folder (0.31.4). */
+    private String folder() {
+        if (modsFolder == null) return "not known";
+        Path mods = modsFolder.toAbsolutePath().normalize();
+        return HelpBundle.Redactor.forGame(mods.getParent(), null).paths(mods.toString());
     }
 
     /** The summary line plus every finding. Shared with the in-game data scan report. */
@@ -92,6 +111,10 @@ public record Report(Path modsFolder, ScanOptions options, List<ModJar> jars, Li
             return;
         }
         sb.append(summary(findings)).append("\n\n");
+        appendList(sb, findings);
+    }
+
+    private static void appendList(StringBuilder sb, List<Finding> findings) {
         for (Finding f : findings) {
             sb.append('[').append(f.severity()).append("] ").append(f.title()).append('\n');
             sb.append("  ").append(f.detail().replace("\n", "\n  ")).append('\n');

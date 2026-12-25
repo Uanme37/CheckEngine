@@ -9,7 +9,7 @@ Loaders: NeoForge 1.21.1, NeoForge 26.1.2, Forge 1.20.1.
 ## Use
 - In game: problems show before the loading screen and after a crash. Reports are saved in the modpack's `checkengine/` folder.
 - `/checkengine scan` (ops): recipes, loot tables and quests that point to missing mods.
-- `/checkengine export`: one zip with the reports and logs to share when asking for help. Names, addresses and logins are removed from the copy. Nothing is sent anywhere.
+- `/checkengine export`: one zip with the reports and logs to share when asking for help. Check Engine removes the names, addresses and logins it recognises. Look it over before you share it. Nothing is sent anywhere.
 
 ## Without the game
 Drag a modpack folder onto `Check Pack.bat` (keep it next to `checkengine-cli-*.jar`). Or run it with Java 21:

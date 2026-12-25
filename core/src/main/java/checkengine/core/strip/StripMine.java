@@ -40,6 +40,10 @@ public final class StripMine {
     /** Written by the mod when a round reaches the title screen (or the server is ready). */
     public static final String WORKED_MARKER = "strip-mine-worked.marker";
     static final String DISABLED = ".disabled";
+    /** Written when a round ended in a crash before the title screen (0.31.4); holds the round that comes after it. */
+    static final String CRASHED_EARLY = "strip-mine-crashed-loading.txt";
+    /** When a round last got to the title screen or into a world, whether it worked or not (0.31.4). */
+    static final String TITLE_SEEN = "strip-mine-title.txt";
 
     public enum Status {
         /** The plan for the next round is saved but the files aren't renamed yet (the game had them open). */
@@ -146,6 +150,7 @@ public final class StripMine {
             throw new IOException(checkengine.core.text.Lang.get("find.error.locked") + " " + UNLOCK_STEPS);
         }
         checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
+        switchOnPending(modsFolder);
         Map<String, ModJar> jars = readJars(modsFolder, List.of());
         List<String> suspects = new ArrayList<>();
         for (ModJar jar : jars.values()) {
@@ -186,10 +191,11 @@ public final class StripMine {
         if (!jars.isEmpty() && modsFolder.toAbsolutePath().getParent() != null) {
             checkengine.core.scan.GoodLaunch.changedOnDisk(modsFolder.toAbsolutePath().getParent().resolve("checkengine"));
         }
+        dontSwitchOn(modsFolder, jars);
         List<String> locked = new ArrayList<>();
         for (String f : jars) {
             try {
-                rename(modsFolder.resolve(f), modsFolder.resolve(f + DISABLED));
+                switchOff(modsFolder, f);
             } catch (IOException e) {
                 locked.add(f);
             }
@@ -246,14 +252,15 @@ public final class StripMine {
      * that are still locked (have the loader skip them).
      */
     public static List<String> applyPending(Path modsFolder) {
+        switchOnPending(modsFolder);
         Path file = modsFolder.getParent().resolve("checkengine").resolve(PENDING_FILE);
         if (!Files.isRegularFile(file)) return List.of();
         List<String> still = new ArrayList<>();
         try {
             for (String f : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-                if (f.isBlank() || !Files.exists(modsFolder.resolve(f))) continue;
+                if (!jarName(f) || !Files.exists(modsFolder.resolve(f))) continue;
                 try {
-                    rename(modsFolder.resolve(f), modsFolder.resolve(f + DISABLED));
+                    switchOff(modsFolder, f);
                 } catch (IOException e) {
                     still.add(f);
                 }
@@ -266,13 +273,17 @@ public final class StripMine {
         return still;
     }
 
-    /** Stops the search and switches everything Misfire turned off back on. */
+    /**
+     * Stops the search and switches everything Misfire turned off back on. A jar that can't go back on yet is still in
+     * {@code disabled} of what this returns: say so, by name (0.31.2).
+     */
     public static State stop(Path modsFolder, Path checkEngineFolder) throws IOException {
         State s = load(checkEngineFolder);
         if (s == null) return null;
         checkengine.core.scan.GoodLaunch.changedOnDisk(checkEngineFolder);
-        restore(modsFolder, checkEngineFolder, s);
-        s = s.with(Status.STOPPED, s.round(), s.suspects(), List.of(), List.of(), s.roundStart(), s.notes());
+        List<String> notes = new ArrayList<>(s.notes());
+        List<String> still = restore(modsFolder, checkEngineFolder, s, notes);
+        s = s.with(Status.STOPPED, s.round(), s.suspects(), List.of(), still, s.roundStart(), notes);
         save(checkEngineFolder, s);
         return s;
     }
@@ -282,13 +293,54 @@ public final class StripMine {
         Files.deleteIfExists(checkEngineFolder.resolve(STATE_FILE));
         Files.deleteIfExists(checkEngineFolder.resolve(WORKED_MARKER));
         Files.deleteIfExists(checkEngineFolder.resolve(AFTER_STOP));
+        Files.deleteIfExists(checkEngineFolder.resolve(CRASHED_EARLY));
+        Files.deleteIfExists(checkEngineFolder.resolve(TITLE_SEEN));
+    }
+
+    /** Called by the mod at the title screen or in a world; does nothing when no search is running. */
+    public static void titleSeen(Path checkEngineFolder) {
+        if (running(checkEngineFolder) == null) return;
+        try {
+            Files.writeString(checkEngineFolder.resolve(TITLE_SEEN), Long.toString(System.currentTimeMillis()));
+        } catch (IOException ignored) {
+            // a crash later in this round then counts as one while loading: one window too many, nothing else
+        }
+    }
+
+    /**
+     * Whether the last round of the running search crashed before the title screen: the only place to stop the search
+     * was never reached, so the next start asks first (0.31.4).
+     */
+    public static boolean crashedEarly(Path checkEngineFolder) {
+        State s = running(checkEngineFolder);
+        if (s == null) return false;
+        try {
+            Path note = checkEngineFolder.resolve(CRASHED_EARLY);
+            return Files.isRegularFile(note) && Files.readString(note, StandardCharsets.UTF_8).strip().equals(now(s));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** This round and try, so a note left from another one never counts. */
+    private static String now(State s) {
+        return "round " + s.round() + ", try " + s.retries() + ", " + s.suspects().size() + " suspects";
+    }
+
+    private static boolean reachedTitle(Path checkEngineFolder, long roundStart) {
+        for (String name : List.of(WORKED_MARKER, TITLE_SEEN)) {
+            Path marker = checkEngineFolder.resolve(name);
+            if (Files.isRegularFile(marker) && modified(marker) >= roundStart) return true;
+        }
+        return false;
     }
 
     /** Whether a crash report's "Description:" means it crashed while loading (so reaching the title screen = fine). */
     public static boolean isStartupCrash(String description) {
         if (description == null) return true;
         String d = description.toLowerCase();
-        return d.contains("initializing game") || d.contains("loading") || d.contains("mod loading");
+        // "Bootstrap": NeoForge 26.1's name for a mod that failed to load
+        return d.contains("initializing game") || d.contains("loading") || d.contains("bootstrap");
     }
 
     /** The search running right now (rounds to play), or null. */
@@ -317,6 +369,20 @@ public final class StripMine {
         if (s.status() == Status.PENDING) return apply(modsFolder, checkEngineFolder, s);
 
         Outcome outcome = override != null ? override : outcome(gameDir, checkEngineFolder, s.roundStart());
+        boolean early = outcome == Outcome.CRASHED && !reachedTitle(checkEngineFolder, s.roundStart());
+        State next = next(gameDir, modsFolder, checkEngineFolder, override, s, outcome);
+        try {
+            Path note = checkEngineFolder.resolve(CRASHED_EARLY);
+            if (early && next.active()) Files.writeString(note, now(next) + "\n", StandardCharsets.UTF_8);
+            else Files.deleteIfExists(note); // our own note
+        } catch (IOException ignored) {
+            // no window then; the search itself goes on
+        }
+        return next;
+    }
+
+    private static State next(Path gameDir, Path modsFolder, Path checkEngineFolder, Outcome override, State s, Outcome outcome)
+            throws IOException {
         // Configs can't make another mod's class go missing: every crash in a config round counts as "still crashes".
         if (override == null && outcome != Outcome.WORKED && !s.configs()) {
             // Did the test launch fail the same way as the original crash? Switching mods off can break others in
@@ -423,7 +489,7 @@ public final class StripMine {
         while (m.find()) for (int g = 1; g <= m.groupCount(); g++) if (m.group(g) != null) ids.add(m.group(g));
         Set<String> out = new LinkedHashSet<>();
         for (String f : disabled) {
-            Path p = modsFolder.resolve(f + DISABLED);
+            Path p = offFile(modsFolder, f);
             if (!Files.isRegularFile(p)) continue;
             ModJar j = JarReader.read(p);
             if (j.mods().stream().anyMatch(mod -> ids.contains(mod.modId()))) {
@@ -577,7 +643,7 @@ public final class StripMine {
         Path p = newestCrash(gameDir, since);
         if (p == null) return null;
         try {
-            return CrashTranslator.translate(Files.readString(p, StandardCharsets.UTF_8)).findings().get(0).title();
+            return CrashTranslator.translate(checkengine.core.crash.CrashDoctor.read(p)).findings().get(0).title();
         } catch (IOException | RuntimeException e) {
             return null;
         }
@@ -714,30 +780,33 @@ public final class StripMine {
         Set<String> want = new LinkedHashSet<>(s.toDisable());
         List<String> nowOff = new ArrayList<>();
         for (String f : s.disabled()) {
-            if (want.contains(f)) {
-                nowOff.add(f);
-            } else {
-                try {
-                    rename(modsFolder.resolve(f + DISABLED), modsFolder.resolve(f));
-                } catch (IOException e) {
-                    nowOff.add(f); // still off: keep track of it so it's switched back on later
-                    StripMineHelper.log(checkEngineFolder, "couldn't switch " + f + " back on yet: " + e);
-                }
+            if (want.contains(f)) continue;
+            try {
+                switchOn(modsFolder, f);
+            } catch (IOException e) {
+                nowOff.add(f); // still off: keep track of it so it's switched back on later
+                StripMineHelper.log(checkEngineFolder, "couldn't switch " + f + " back on yet: " + e);
             }
         }
+        // What stands in the folder decides, not the record: a jar that is on is switched off, also when an earlier
+        // try that was cut off has it on its list already.
+        List<String> todo = new ArrayList<>();
         for (String f : want) {
-            if (nowOff.contains(f)) continue;
-            Path jar = modsFolder.resolve(f);
-            if (!Files.isRegularFile(jar)) continue; // moved or deleted by the player: nothing to switch off
+            if (Files.isRegularFile(modsFolder.resolve(f))) todo.add(f);
+            else if (s.disabled().contains(f) && Files.isRegularFile(offFile(modsFolder, f))) nowOff.add(f);
+            // else moved or deleted by the player: nothing to switch off
+        }
+        // The list first (0.31.2): a game or PC that stops halfway leaves no jar off that nobody knows of
+        nowOff.addAll(todo);
+        save(checkEngineFolder, s.with(Status.PENDING, s.round(), s.suspects(), s.toDisable(), nowOff, 0, s.notes()));
+        for (String f : todo) {
+            if (beforeRename != null) beforeRename.accept(f);
             try {
-                rename(jar, modsFolder.resolve(f + DISABLED));
+                switchOff(modsFolder, f);
             } catch (IOException e) {
                 StripMineHelper.log(checkEngineFolder, "couldn't rename " + f + " (in use), the loader skips it: " + e);
-                continue;
+                nowOff.remove(f);
             }
-            nowOff.add(f);
-            // Save after every rename, so a crash halfway can still put everything back.
-            save(checkEngineFolder, s.with(Status.PENDING, s.round(), s.suspects(), s.toDisable(), nowOff, 0, s.notes()));
         }
         State running = s.with(Status.RUNNING, s.round(), s.suspects(), s.toDisable(), nowOff,
                 System.currentTimeMillis(), s.notes());
@@ -754,39 +823,159 @@ public final class StripMine {
         if (s == null) return List.of();
         List<String> out = new ArrayList<>();
         for (String f : s.toDisable()) {
-            if (!s.disabled().contains(f) && Files.isRegularFile(modsFolder.resolve(f))) out.add(f);
+            if (Files.isRegularFile(modsFolder.resolve(f))) out.add(f);
         }
         return out;
     }
 
     private static State finish(Path modsFolder, Path checkEngineFolder, State s, Status status, List<String> left,
                                 List<String> notes) throws IOException {
-        restore(modsFolder, checkEngineFolder, s);
-        State done = s.with(status, s.round(), left, List.of(), List.of(), s.roundStart(), notes);
+        notes = new ArrayList<>(notes);
+        List<String> still = restore(modsFolder, checkEngineFolder, s, notes);
+        State done = s.with(status, s.round(), left, List.of(), still, s.roundStart(), notes);
         save(checkEngineFolder, done);
         return done;
     }
 
     /** Puts back everything this search has off right now: jars back on, or the player's own config files. */
-    private static void restore(Path modsFolder, Path checkEngineFolder, State s) throws IOException {
+    private static List<String> restore(Path modsFolder, Path checkEngineFolder, State s, List<String> notes)
+            throws IOException {
         if (s.configs()) {
-            for (String f : s.disabled()) ConfigStrip.putBack(modsFolder.getParent(), checkEngineFolder, f);
-        } else {
-            restore(modsFolder, s.disabled());
+            ConfigStrip.putAllBack(modsFolder.getParent(), checkEngineFolder, notes);
+            return List.of();
+        }
+        List<String> still = new ArrayList<>();
+        for (String f : s.disabled()) {
+            try {
+                switchOn(modsFolder, f);
+            } catch (IOException e) {
+                still.add(f); // another program holds it: the others still go back on, this one at the next start
+                StripMineHelper.log(checkEngineFolder, "couldn't switch " + f + " back on: " + e);
+            }
+        }
+        if (!still.isEmpty()) {
+            Set<String> all = new LinkedHashSet<>(lines(checkEngineFolder.resolve(ON_FILE)));
+            all.addAll(still);
+            Files.createDirectories(checkEngineFolder);
+            Files.write(checkEngineFolder.resolve(ON_FILE), all, StandardCharsets.UTF_8);
+        }
+        return still;
+    }
+
+    /** checkengine/switch-on-pending.txt: jars a finished search couldn't switch back on yet (0.31.2). */
+    static final String ON_FILE = "switch-on-pending.txt";
+
+    private static List<String> lines(Path file) throws IOException {
+        return Files.isRegularFile(file) ? Files.readAllLines(file, StandardCharsets.UTF_8).stream()
+                .filter(StripMine::jarName).toList() : List.of();
+    }
+
+    /** Off on purpose now: takes {@code jars} off the list of jars to switch on at the next start. */
+    private static void dontSwitchOn(Path modsFolder, List<String> jars) {
+        Path parent = modsFolder.toAbsolutePath().getParent();
+        Path file = parent == null ? null : parent.resolve("checkengine").resolve(ON_FILE);
+        if (file == null || !Files.isRegularFile(file)) return;
+        try {
+            Files.write(file, lines(file).stream().filter(f -> !jars.contains(f)).toList(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            // it goes on at the next start; the player can switch it off again
         }
     }
 
-    private static void restore(Path modsFolder, List<String> disabled) throws IOException {
-        for (String f : disabled) {
-            Path off = modsFolder.resolve(f + DISABLED);
-            if (Files.isRegularFile(off)) rename(off, modsFolder.resolve(f));
+    /** Switches on what an earlier search had to leave off. */
+    private static void switchOnPending(Path modsFolder) {
+        Path file = modsFolder.toAbsolutePath().getParent().resolve("checkengine").resolve(ON_FILE);
+        if (!Files.isRegularFile(file)) return;
+        try {
+            List<String> still = new ArrayList<>();
+            for (String f : lines(file)) {
+                try {
+                    switchOn(modsFolder, f);
+                } catch (IOException e) {
+                    still.add(f);
+                }
+            }
+            if (still.isEmpty()) Files.deleteIfExists(file); // our own note, done
+            else Files.write(file, still, StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException ignored) {
+            // try again next start
         }
     }
 
-    static void rename(Path from, Path to) throws IOException {
-        if (!Files.exists(from) || Files.exists(to)) return; // never overwrite anything
-        Files.move(from, to);
+    // ---- the name of a switched-off jar ----
+
+    /** {@code n} 0 is "x.jar.disabled"; when that is taken by an older file: "x.jar.check-engine.disabled", then -2, -3... */
+    private static String offName(String f, int n) {
+        return f + (n == 0 ? "" : ".check-engine" + (n == 1 ? "" : "-" + n)) + DISABLED;
     }
+
+    private static final java.util.regex.Pattern OFF_NAME = java.util.regex.Pattern.compile("(.+\\.jar)(\\.check-engine(-\\d+)?)?\\.disabled");
+
+    /** The jar's own name behind a switched-off one ("x.jar" for "x.jar.disabled"), or null when it isn't one. */
+    public static String nameWhenOn(String offName) {
+        java.util.regex.Matcher m = OFF_NAME.matcher(offName);
+        return m.matches() ? m.group(1) : null;
+    }
+
+    private static int lastOff(Path modsFolder, String f) {
+        int last = Files.exists(modsFolder.resolve(offName(f, 0))) ? 0 : -1;
+        for (int n = 1; Files.exists(modsFolder.resolve(offName(f, n))); n++) last = n;
+        return last;
+    }
+
+    /** Where jar {@code f} is while it is switched off: the newest switched-off file of that name (0.31.2). */
+    public static Path offFile(Path modsFolder, String f) {
+        return modsFolder.resolve(offName(f, Math.max(0, lastOff(modsFolder, f))));
+    }
+
+    /** Switches one jar off, under a free name: an older switched-off file is never in the way, nor written over. */
+    static void switchOff(Path modsFolder, String f) throws IOException {
+        Path jar = modsFolder.resolve(f);
+        if (Files.isRegularFile(jar)) Files.move(jar, modsFolder.resolve(offName(f, lastOff(modsFolder, f) + 1)));
+    }
+
+    /** Switches one jar back on. False when it isn't off, or a file of its name is there already. */
+    public static boolean switchOn(Path modsFolder, String f) throws IOException {
+        Path off = offFile(modsFolder, f);
+        if (!Files.isRegularFile(off) || Files.exists(modsFolder.resolve(f))) return false;
+        Files.move(off, modsFolder.resolve(f));
+        return true;
+    }
+
+    /** Whether a name from one of Check Engine's own files is a plain file name, never a path out of mods/. */
+    public static boolean jarName(String f) {
+        return !f.isBlank() && !f.equals("..") && !f.equals(".") && f.indexOf('/') < 0 && f.indexOf('\\') < 0 && f.indexOf(':') < 0;
+    }
+
+    // ---- damaged records ----
+
+    /** Whether a search's record is there but can't be read (0.31.2). */
+    public static boolean damaged(Path checkEngineFolder) {
+        return Files.isRegularFile(checkEngineFolder.resolve(STATE_FILE)) && load(checkEngineFolder) == null;
+    }
+
+    /** Every switched-off jar in mods/, by file name: all that can be said when a record is damaged. */
+    public static List<String> allOff(Path modsFolder) {
+        try (Stream<Path> s = Files.list(modsFolder)) {
+            return s.map(p -> nameWhenOn(p.getFileName().toString())).filter(java.util.Objects::nonNull).distinct().sorted().toList();
+        } catch (IOException | RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    /** The warning for a damaged record of Go back or of a search, with the jars that are off. Empty when all is well. */
+    public static List<checkengine.core.scan.Finding> damagedNotes(Path gameDir) {
+        Path ce = gameDir.resolve("checkengine");
+        if (!damaged(ce) && !GoBack.damaged(ce)) return List.of();
+        List<String> off = allOff(gameDir.resolve("mods"));
+        if (off.isEmpty()) return List.of();
+        return List.of(new checkengine.core.scan.Finding(checkengine.core.scan.Finding.Severity.WARNING, "damaged-note",
+                checkengine.core.text.Lang.get("undo.damaged"), checkengine.core.text.Lang.get("undo.damaged.off", String.join(", ", off)),
+                checkengine.core.text.Lang.get("undo.damaged.off", String.join(", ", off)) + " " + checkengine.core.text.Lang.get("undo.damaged.fix"), off));
+    }
+
+    /** Tests only: told of each jar right before a round switches it off. */
+    static java.util.function.Consumer<String> beforeRename;
 
     /** The jars in the mods folder, plus the ones Misfire switched off (never the player's own .disabled files). */
     static Map<String, ModJar> readJars(Path modsFolder, List<String> ours) throws IOException {
@@ -806,7 +995,7 @@ public final class StripMine {
             }
         }
         for (String jarName : ours) {
-            Path p = modsFolder.resolve(jarName + DISABLED);
+            Path p = offFile(modsFolder, jarName);
             if (!Files.isRegularFile(p) || out.containsKey(jarName)) continue;
             ModJar j = JarReader.read(p, legacy);
             out.put(jarName, new ModJar(modsFolder.resolve(jarName), j.kind(), j.mods(), j.nestedMods(), j.error()));
@@ -826,7 +1015,17 @@ public final class StripMine {
 
     /** The mods in the folder as Check Engine's scan reads them: the same reading a saved "last worked" list has. */
     public static PackSnapshot scanNow(Path modsFolder, PackSnapshot like) throws IOException {
-        return PackSnapshot.of(new ArrayList<>(readJars(modsFolder, List.of()).values()),
+        return scanNow(jarsNow(modsFolder), like);
+    }
+
+    /** The jars in the folder, read the way its loader reads them. */
+    public static List<ModJar> jarsNow(Path modsFolder) throws IOException {
+        return new ArrayList<>(readJars(modsFolder, List.of()).values());
+    }
+
+    /** As {@link #scanNow(Path, PackSnapshot)}, for jars read already. */
+    public static PackSnapshot scanNow(List<ModJar> jars, PackSnapshot like) {
+        return PackSnapshot.of(jars,
                 new checkengine.core.scan.ScanOptions(checkengine.core.model.Side.CLIENT, like == null ? null : like.minecraft(),
                         like == null ? null : like.loader(), Set.of()));
     }
@@ -890,6 +1089,12 @@ public final class StripMine {
         Properties p = new Properties();
         try (Reader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             p.load(in);
+            boolean configs = Boolean.parseBoolean(p.getProperty("configs", "false"));
+            // never a path out of the folder, whatever the file says (0.31.2)
+            for (String k : List.of("suspects", "to_disable", "disabled", "keep_on")) {
+                p.setProperty(k, String.join("\n", list(p, k).stream().filter(f -> configs
+                        ? GoBack.inside(checkEngineFolder, f) != null : jarName(f)).toList()));
+            }
             return new State(p.getProperty("crash", ""), Boolean.parseBoolean(p.getProperty("startup", "true")),
                     Status.valueOf(p.getProperty("status")),
                     Integer.parseInt(p.getProperty("round", "1")), list(p, "suspects"), list(p, "to_disable"),

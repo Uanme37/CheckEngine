@@ -133,7 +133,9 @@ final class CrashRules {
     private static final Set<String> NOT_PREFIX = Set.of("lambda", "access", "mixinextras", "handler", "redirect",
             "localvar", "wrapOperation", "wrapMethod", "wrapWithCondition", "bridge", "md5", "static", "init", "clinit");
     /** "pl:mixin:APP:modb.mixins.json:SomeMixin from mod modb" in a frame's tag. */
-    private static final Pattern TAG_MIXIN = Pattern.compile("APP:([\\w.-]+?)\\.mixins?\\.json:[\\w.$]+(?: from mod ([a-z0-9_.-]+))?");
+    private static final Pattern TAG_MIXIN = Pattern.compile("APP:([\\w.-]+?)\\.mixins?\\.json:([\\w.$]+)(?: from mod ([a-z0-9_.-]+))?");
+    /** A patch that only reads a value or calls a method: it changes nothing, so it can't be what broke (0.31.3). */
+    private static final Pattern ONLY_READS = Pattern.compile("(?i)accessor|invoker");
 
     /**
      * Mixin owner first (2026-11-27): the mod whose mixin (a patch into other code) is where it crashed. Read from
@@ -164,8 +166,9 @@ final class CrashRules {
                 Set<String> mixers = new LinkedHashSet<>();
                 Matcher t = TAG_MIXIN.matcher(l);
                 while (t.find()) {
-                    String id = t.group(2) != null ? t.group(2) : t.group(1).replaceFirst("[-.](common|forge|neoforge|fabric|client)$", "");
-                    if (t.group(2) == null && !known.contains(id)) id = "?" + id; // a patch we can't tie to a mod
+                    if (ONLY_READS.matcher(t.group(2)).find()) continue;
+                    String id = t.group(3) != null ? t.group(3) : t.group(1).replaceFirst("[-.](common|forge|neoforge|fabric|client)$", "");
+                    if (t.group(3) == null && !known.contains(id)) id = "?" + id; // a patch we can't tie to a mod
                     if (!id.equals(own) && usable(id.replace("?", ""))) mixers.add(id);
                 }
                 if (mixers.size() == 1 && !mixers.iterator().next().startsWith("?")) return mixers.iterator().next();
@@ -252,6 +255,13 @@ final class CrashRules {
         if (main.code().equals("crash")) {
             return special(linkage(plainCrash(e, lines, exceptionLine), lines, exceptionLine), lines, exceptionLine);
         }
+        if (main.is(CrashTranslator.ASKED_TOO_MUCH)) {
+            List<String> stack = stackMods(lines, exceptionLine);
+            if (!stack.isEmpty()) {
+                return replace(e, main.reworded(main.title(), main.detail(), fixFor(stack.get(0), Confidence.LIKELY)),
+                        Confidence.LIKELY, List.of(new Suspect(stack.get(0), null, "its code asked for the list")));
+            }
+        }
         if (main.is(CrashTranslator.DIDNT_LOAD)) return installedTooEarly(e, lines, exceptionLine);
         return e;
     }
@@ -268,10 +278,46 @@ final class CrashRules {
     private static final Pattern PARTICLE = Pattern.compile("Unknown particle(?: type)?: ([a-z0-9_.-]+):([a-z0-9_/.-]+)");
     private static final Pattern GLIBC = Pattern.compile("GLIBC_([0-9.]+)' not found");
 
+    /** The report without its system details and mod list: what the crash itself says. */
+    static String beforeDetails(String all) {
+        int at = all.indexOf("-- System Details --");
+        return at < 0 ? all : all.substring(0, at);
+    }
+
+    /** Whether the report has a mod list at all: only then "not in it" means not installed. */
+    private static boolean hasModList(String all) {
+        return all.lines().anyMatch(l -> MOD_ROW.matcher(l).find());
+    }
+
+    private static final Pattern BIOME = Pattern.compile("worldgen/biome / ([a-z0-9_.-]+):([a-z0-9_/.-]+)");
+
+    /**
+     * "Feature order cycle found, involved sources: [...]" (0.31.3): biome mods that put the same things in a different
+     * order. The mod in the stack only passes it on, so the mods named are the ones whose biomes the message lists.
+     */
+    private static Explanation featureCycle(Explanation e, String crash) {
+        Set<String> biomes = new LinkedHashSet<>(), mods = new LinkedHashSet<>();
+        Matcher m = BIOME.matcher(crash.lines().filter(l -> l.contains("Feature order cycle found")).findFirst().orElse(""));
+        while (m.find()) {
+            biomes.add(m.group(1) + ":" + m.group(2));
+            if (!m.group(1).equals("minecraft")) mods.add(m.group(1));
+        }
+        List<Suspect> suspects = mods.stream().limit(3).map(id -> new Suspect(id, null, "its biome is one of those that "
+                + "clash")).toList();
+        return replace(e, finding("crash", "Biome mods clash (feature order cycle)", "Two biomes place the same things in "
+                + "a different order, and the game can't build a world from that."
+                + (biomes.isEmpty() ? "" : " The biomes: " + String.join(", ", biomes) + "."),
+                (mods.isEmpty() ? "Update the mods that add or change biomes. " : "Update the mods these biomes come from: "
+                + String.join(", ", mods) + ". ") + "If it still crashes, " + checkengine.core.text.Lang.get(
+                "crash.find.real_one", checkengine.core.text.Lang.get("crash.find.rounds"))),
+                mods.isEmpty() ? Confidence.NOT_SURE : Confidence.LIKELY, suspects);
+    }
+
     /** Small rules for one exact message each. Null when none fits. */
     static Explanation exact(Explanation e, String[] lines, int exceptionLine) {
         Finding f = e.findings().get(0);
         String all = String.join("\n", lines);
+        String crash = beforeDetails(all); // a side line in the system details is not the crash (0.31.3)
         Matcher m;
         if ("Loading screen debug info".equals(e.description())) {
             return replace(e, finding("debug-crash", "Not a crash: the loading screen's computer info",
@@ -279,7 +325,7 @@ final class CrashRules {
                             + "is not an error.", "Nothing to fix here. If the game did crash, look for a newer file in "
                             + "the crash-reports folder."), Confidence.SURE, List.of());
         }
-        if ((m = CONFIG_FAILED.matcher(all)).find()) {
+        if ((m = CONFIG_FAILED.matcher(crash)).find()) {
             String file = m.group(1), type = m.group(2), mod = m.group(3);
             boolean server = type.equalsIgnoreCase("SERVER");
             String where = server ? "saves/<your world>/serverconfig/" + file + " (each world has its own copy; on a "
@@ -291,7 +337,7 @@ final class CrashRules {
                     + "setting you changed by hand."), Confidence.SURE, List.of(new Suspect(mod, null,
                     "its settings file is the broken one")));
         }
-        if ((m = INCOMPATIBLE.matcher(all)).find() && !f.code().equals(Finding.INCOMPATIBLE_MOD)) {
+        if ((m = INCOMPATIBLE.matcher(crash)).find() && !f.code().equals(Finding.INCOMPATIBLE_MOD)) {
             String a = m.group(1), b = m.group(2);
             return replace(e, finding(Finding.INCOMPATIBLE_MOD, a + " doesn't work with " + b, a + " says it can't "
                     + "run together with " + b + ".", "Remove " + a + " or " + b + ". If you need both, check "
@@ -299,16 +345,18 @@ final class CrashRules {
                     List.of(new Suspect(a, null, "it says it doesn't work with " + b),
                             new Suspect(b, null, a + " says it doesn't work with it")));
         }
-        if ((m = PARTICLE.matcher(all)).find() && CrashTranslator.modListCount(all, m.group(1)) == 0
+        if ((m = PARTICLE.matcher(crash)).find() && CrashTranslator.modListCount(all, m.group(1)) == 0
                 && !stackMods(lines, exceptionLine, true).contains(m.group(1)) && !m.group(1).equals("minecraft")) {
             String mod = m.group(1);
             return replace(e, finding(Finding.MISSING_DEPENDENCY, "Missing mod: " + mod, "Something in the world "
                     + "asked for the particle " + mod + ":" + m.group(2) + ", but no mod called " + mod + " is "
                     + "installed. Usually an addon or content pack is missing, or was removed.", "Install " + mod
-                    + " (the addon or pack that adds it), or remove what uses it."), Confidence.SURE,
+                    + " (the addon or pack that adds it), or remove what uses it."), hasModList(all) ? Confidence.SURE
+                    : Confidence.LIKELY, // no mod list: it may be installed after all
                     List.of(new Suspect(mod, null, "its particle was asked for, and it isn't installed")));
         }
-        if ((m = LAYER.matcher(all)).find() && !m.group(1).equals("minecraft")) {
+        if (crash.contains("Feature order cycle found")) return featureCycle(e, crash);
+        if ((m = LAYER.matcher(crash)).find() && !m.group(1).equals("minecraft")) {
             String mod = m.group(1);
             return replace(e, finding("crash", "Crash, most likely in " + mod + " (its 3D models didn't load)",
                     "The game couldn't find " + mod + "'s 3D model parts (" + mod + ":" + m.group(2) + "). The mod's "
@@ -363,13 +411,13 @@ final class CrashRules {
                     + "room for nested calls: code kept calling itself. " + loop + "'s code is the part that repeats, "
                     + "often because of another mod it hooks into.", fixFor(loop, lc)), lc, s);
         }
-        Matcher m = MISSING_FILE.matcher(all);
+        Matcher m = MISSING_FILE.matcher(beforeDetails(all));
         if (m.find() && who != null) {
             String path = m.group(1);
             String name = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
             return replace(e, new Finding(f.severity(), "missing-file", who + " couldn't find a file: " + name,
                     f.detail() + "\nThe missing file: " + path, "If the file belongs to " + who + ", reinstall or update it. If it's a file you removed or "
-                    + "renamed (a config, a resource pack), put it back.", f.files()), c, e.suspects());
+                    + "renamed (a mod settings file, a resource pack), put it back.", f.files()), c, e.suspects());
         }
         return e;
     }
@@ -421,7 +469,7 @@ final class CrashRules {
         Suspect s = new Suspect(id, name, "it tried to load the game's screen or rendering code, which a server "
                 + "doesn't have");
         String who = s.label();
-        Finding out = new Finding(f.severity(), Finding.CLIENT_ONLY_ON_SERVER, "Client-only mod on the server, likely: "
+        Finding out = new Finding(f.severity(), Finding.CLIENT_ONLY_ON_SERVER, "Client-only mod on the server, maybe: "
                 + who, who + " tried to use screen or rendering code while running on a dedicated server, which "
                 + "doesn't have it. Usually that means " + who + " is only meant for players' games; sometimes it's a "
                 + "bug in a mod that should work on servers.", "Remove " + who + " from the server (players keep "
@@ -465,6 +513,13 @@ final class CrashRules {
     /** The kind of that answer; its subject is the library. */
     public static final String NOT_READY = "not-ready";
 
+    /** Which mod a class belongs to, or null: the popular mods the scan knows, and two that crashes asked for. */
+    private static String modForClass(String cls) {
+        if (cls.startsWith("team/lodestar/lodestone/")) return "lodestone";
+        if (cls.startsWith("dev/tr7zw/notenoughanimations/")) return "notenoughanimations";
+        return checkengine.core.scan.HiddenDependencies.modForClass(cls);
+    }
+
     /** NoSuchMethodError, NoSuchFieldError, NoClassDefFoundError...: code built against another version. */
     private static final Pattern LINKAGE = Pattern.compile("(NoSuchMethodError|NoSuchFieldError|NoClassDefFoundError"
             + "|AbstractMethodError|IncompatibleClassChangeError|ClassNotFoundException)(?::\\s*'?(?:[\\w$.\\[\\]<>]+ )?"
@@ -495,7 +550,18 @@ final class CrashRules {
                     + "Minecraft and loader version, or remove it.", f.files()), e.confidence(), e.suspects());
         }
         List<Suspect> suspects = new ArrayList<>(e.suspects());
-        String other = cls.isEmpty() ? null : checkengine.core.scan.HiddenDependencies.modForClass(cls);
+        String other = cls.isEmpty() ? null : modForClass(cls);
+        String all = String.join("\n", lines);
+        // a missing method or field means the class is there; so does the mod's own code in the stack
+        if (other != null && !other.equals(caller.id()) && m.group(1).matches("NoClassDefFoundError|ClassNotFoundException")
+                && !stackMods(lines, exceptionLine, true).contains(other)
+                && hasModList(all) && CrashTranslator.modListCount(all, other) == 0) {
+            // the mod that code belongs to isn't there at all: installing it is the fix, not a version (0.31.3)
+            return replace(e, new Finding(f.severity(), Finding.MISSING_DEPENDENCY, "Missing mod: " + other, f.detail() + "\n"
+                    + who + " uses " + other + "'s code, and " + other + " isn't in the crash report's mod list.", "Install "
+                    + other + ", or remove " + who + ".", f.files()), e.confidence(), List.of(new Suspect(other, null,
+                    "its code was asked for, and it isn't installed"), caller));
+        }
         if (other != null && suspects.stream().noneMatch(s -> s.id().equals(other))) {
             suspects.add(Math.min(1, suspects.size()), new Suspect(other, null, "the code " + caller.id()
                     + " looked for belongs to it"));
@@ -659,7 +725,7 @@ final class CrashRules {
     static String fixFor(String mod, Confidence c) {
         if (c == Confidence.SURE) {
             return "If there's a newer version of " + mod + ", update it. If you already have the newest one, remove "
-                    + mod + " or send this crash report to its author.";
+                    + mod + " or make a help file and send that to its author.";
         }
         // "... can find it: press ..." -> "if it still crashes, ... can find the real one: press ..."
         String how = checkengine.core.text.Lang.get("crash.find.real_one", checkengine.core.text.Lang.get("crash.find.rounds"));

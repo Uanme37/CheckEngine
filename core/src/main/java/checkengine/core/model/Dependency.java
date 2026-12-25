@@ -9,6 +9,10 @@ import checkengine.core.version.VersionRange;
  */
 public record Dependency(String modId, Type type, VersionRange versionRange, DepSide side, String reason, String link) {
 
+    public Dependency {
+        reason = Clean.line(reason, Clean.TEXT);
+    }
+
     public Dependency(String modId, Type type, VersionRange versionRange, DepSide side, String reason) {
         this(modId, type, versionRange, side, reason, null);
     }

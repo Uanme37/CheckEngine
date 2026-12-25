@@ -33,6 +33,14 @@ public final class Json {
         throw new JsonException("expected a JSON object");
     }
 
+    /** How many lists and tables the reader is inside of; real files stay under 20. */
+    private int depth;
+    private static final int MAX_DEPTH = 200;
+
+    private void deeper() {
+        if (++depth > MAX_DEPTH) throw error("nested far too deep");
+    }
+
     private Object value() {
         skip();
         if (pos >= src.length()) throw error("unexpected end");
@@ -63,11 +71,13 @@ public final class Json {
 
     private Map<String, Object> object() {
         pos++;
+        deeper();
         Map<String, Object> map = new LinkedHashMap<>();
         while (true) {
             skip();
             if (peek() == '}') {
                 pos++;
+                depth--;
                 return map;
             }
             String key = string();
@@ -83,11 +93,13 @@ public final class Json {
 
     private List<Object> array() {
         pos++;
+        deeper();
         List<Object> list = new ArrayList<>();
         while (true) {
             skip();
             if (peek() == ']') {
                 pos++;
+                depth--;
                 return list;
             }
             list.add(value());

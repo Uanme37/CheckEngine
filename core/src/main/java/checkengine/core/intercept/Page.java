@@ -23,7 +23,7 @@ record Page(Tone tone, String headline, String subline, String code, String code
     enum Tone { RED, AMBER, GREEN, BLUE, GREY, STEEL }
 
     /** ANSWER is the crash answer line: "Likely: Demo Machines", drawn as on Crash Help. */
-    enum Style { STRONG, TEXT, DIM, ANSWER }
+    enum Style { STRONG, TEXT, DIM, ANSWER, RED }
 
     /**
      * @param confidence only for an ANSWER line
@@ -46,9 +46,19 @@ record Page(Tone tone, String headline, String subline, String code, String code
             return new Line(t, Style.DIM);
         }
 
+        /** What went wrong with the press just now: "Still locked". */
+        static Line red(String t) {
+            return new Line(t, Style.RED);
+        }
+
         /** "Likely: Demo Machines": {@code word} is how sure, in the window's language. */
         static Line answer(Confidence confidence, String word, String name) {
             return new Line(name == null ? word : word + ": " + name, Style.ANSWER, confidence, name);
+        }
+
+        /** The answer without a word for how sure: "Demo Lib failed to load". */
+        static Line answer(Confidence confidence, String name) {
+            return new Line(name, Style.ANSWER, confidence, name);
         }
     }
 

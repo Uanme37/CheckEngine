@@ -31,6 +31,11 @@ public final class SettingsReset {
     private SettingsReset() {}
 
     public static List<Finding> check(Changes changes, Path gameDir, Path checkEngineFolder) {
+        return check(changes, gameDir, checkEngineFolder, true);
+    }
+
+    /** @param keepCopy false outside the game (the CLI): then nothing is written, and the old values are only shown */
+    static List<Finding> check(Changes changes, Path gameDir, Path checkEngineFolder, boolean keepCopy) {
         List<Finding> out = new ArrayList<>();
         if (changes == null || gameDir == null) return out;
         List<Changes.Change> updated = changes.changes().stream()
@@ -46,7 +51,7 @@ public final class SettingsReset {
                 Path now = gameDir.resolve(path);
                 List<String> diffs = changedValues(read(old), read(now));
                 if (diffs.isEmpty()) continue; // only new settings were added: a normal update
-                String kept = keep(old, checkEngineFolder, path);
+                String kept = keepCopy ? keep(old, checkEngineFolder, path) : null;
                 StringBuilder detail = new StringBuilder(mod.name() + " went from " + mod.from() + " to " + mod.to()
                         + " and " + diffs.size() + (diffs.size() == 1 ? " setting" : " settings") + " in " + path
                         + " changed with it:\n");

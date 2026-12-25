@@ -31,6 +31,11 @@ public final class PackScanner {
     private PackScanner() {}
 
     public static Report scan(Path modsFolder, ScanOptions options) throws IOException {
+        return scan(modsFolder, options, jars -> {});
+    }
+
+    /** @param read gets the jars as soon as they are read, before the checks: enough to know what is packed in where */
+    public static Report scan(Path modsFolder, ScanOptions options, java.util.function.Consumer<List<ModJar>> read) throws IOException {
         List<Path> jarFiles = new ArrayList<>();
         List<String> strayZips = new ArrayList<>();
         try (Stream<Path> files = Files.list(modsFolder)) {
@@ -43,6 +48,7 @@ public final class PackScanner {
         }
         boolean legacy = options.legacy();
         List<ModJar> jars = jarFiles.stream().map(p -> JarReader.read(p, legacy)).toList();
+        read.accept(jars);
         return check(modsFolder, jars, strayZips, options);
     }
 
@@ -91,7 +97,10 @@ public final class PackScanner {
                     if (hasConnector) {
                         loaded.add(jar);
                     } else {
-                        findings.add(new Finding(Severity.ERROR, Finding.WRONG_LOADER,
+                        // Forge passes over it: only a problem when it is the wrong build of a mod something needs (0.31.3)
+                        boolean harmless = options.loader() == ScanOptions.Loader.FORGE && jar.mods().stream()
+                                .noneMatch(m -> needed(jars, m.modId()));
+                        findings.add(new Finding(harmless ? Severity.WARNING : Severity.ERROR, Finding.WRONG_LOADER,
                                 "Fabric mod in a " + loader + " modpack: " + displayName(jar),
                                 "This is a Fabric mod. " + loader + " can't load it on its own.",
                                 "Swap it for the " + loader + " version, or remove it.", List.of(jar.fileName())).about(jar.fileName()));
@@ -172,11 +181,13 @@ public final class PackScanner {
         }
         List<LoadBlockers.Blocker> blockers = new ArrayList<>();
         int before = findings.size();
-        checkDependencies(dependents, topLevel, nested, options, overrides, findings, blockers);
+        checkDependencies(modsFolder, dependents, topLevel, nested, options, overrides, findings, blockers);
         Set<Finding> explainedByRoots = new HashSet<>(findings.subList(before, findings.size()));
         java.util.Set<String> installed = new java.util.HashSet<>(topLevel.keySet());
         installed.addAll(nested.keySet());
-        findings.addAll(HiddenDependencies.check(loaded, installed));
+        Path cache = inGame() && modsFolder != null && modsFolder.toAbsolutePath().getParent() != null ? modsFolder
+                .toAbsolutePath().getParent().resolve("checkengine").resolve(HiddenDependencies.CACHE_FILE) : null;
+        findings.addAll(HiddenDependencies.check(loaded, installed, loader, cache));
         if (options.side() == Side.SERVER) checkClientOnly(topLevel, options, findings);
         // Two mods doing the same job (two minimaps, two recipe viewers...): only real installs, not bundled copies.
         Map<String, SameJob.Installed> installedMods = new LinkedHashMap<>();
@@ -192,8 +203,10 @@ public final class PackScanner {
         List<RootProblem> linked = changes == null ? roots : changes.annotate(roots);
         if (changes != null) findings.addAll(changes.downgradeFindings());
         if (changes != null) findings.addAll(SettingsReset.check(changes, modsFolder.getParent(),
-                modsFolder.getParent().resolve("checkengine")));
+                modsFolder.getParent().resolve("checkengine"), inGame()));
 
+        // a damaged record of what Check Engine switched off: the mods that are off, by name (0.31.2)
+        findings.addAll(checkengine.core.strip.StripMine.damagedNotes(modsFolder.toAbsolutePath().getParent()));
         // versions the modpack's maker listed as bad (0.30): a warning with the maker's reason
         findings.addAll(BadVersions.check(modsFolder.toAbsolutePath().getParent(), loaded));
 
@@ -204,6 +217,27 @@ public final class PackScanner {
     }
 
     private record Provider(ModInfo mod, ModJar jar) {}
+
+    /** Whether a mod of this modpack's own loader needs {@code id}. */
+    private static boolean needed(List<ModJar> jars, String id) {
+        return jars.stream().filter(j -> j.kind() == ModJar.Kind.FORGE).flatMap(j -> j.mods().stream())
+                .flatMap(m -> m.dependencies().stream())
+                .anyMatch(d -> d.type() == Dependency.Type.REQUIRED && d.modId().equals(id));
+    }
+
+    /** A switched-off jar in the mods folder ("...jar.disabled") that has this mod, or null: its name and its file. */
+    private static Provider switchedOff(Path modsFolder, String id, ScanOptions options) {
+        if (modsFolder == null || !Files.isDirectory(modsFolder)) return null;
+        try (Stream<Path> files = Files.list(modsFolder)) {
+            for (Path p : files.filter(f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar.disabled")).sorted().toList()) {
+                ModJar jar = JarReader.read(p, options.legacy());
+                for (ModInfo m : jar.mods()) if (m.modId().equals(id)) return new Provider(m, jar);
+            }
+        } catch (IOException | RuntimeException e) {
+            // then it's simply missing
+        }
+        return null;
+    }
 
     public static final String NEWER_JAVA = "mod-needs-newer-java";
 
@@ -303,7 +337,7 @@ public final class PackScanner {
     /** Someone who needs a mod that's missing, grouped so one missing mod is one finding. */
     private record Need(Provider who, Dependency dep) {}
 
-    private static void checkDependencies(List<Provider> dependents, Map<String, List<Provider>> topLevel,
+    private static void checkDependencies(Path modsFolder, List<Provider> dependents, Map<String, List<Provider>> topLevel,
                                           Map<String, ModInfo> nested, ScanOptions options,
                                           Map<String, Set<String>> overrides, List<Finding> findings,
                                           List<LoadBlockers.Blocker> blockers) {
@@ -327,8 +361,8 @@ public final class PackScanner {
                     case REQUIRED, OPTIONAL -> {
                         // Lots of 1.21.1 mods say "[1.21,1.21.1)" by mistake. NeoForge loads them anyway.
                         boolean sloppyMinecraftRange = dep.modId().equals("minecraft")
-                                && sameMinecraftLine(dep, have.version);
-                        if (!inRange && !sloppyMinecraftRange && !neoForgeSupportMatrix(dep, options)) {
+                                && minecraftException(dep, options, have.version);
+                        if (!inRange && !sloppyMinecraftRange && !loaderException(dep, options)) {
                             findings.add(wrongVersion(who, dep, have));
                             blockers.add(blocker(LoadBlockers.Kind.WRONG_VERSION, who, dep, have));
                         }
@@ -359,6 +393,14 @@ public final class PackScanner {
                         .append(n.dep.versionRange().describe()).append(')');
             }
             appendReasons(detail, needs.stream().map(Need::dep).toList());
+            Provider off = switchedOff(modsFolder, depId, options);
+            if (off != null) {
+                findings.add(new Finding(Severity.ERROR, Finding.MISSING_DEPENDENCY, "Missing mod: " + depId,
+                        detail + "\nIt is in the mods folder, switched off.",
+                        "Switch " + off.mod.name() + " on: " + off.jar.fileName() + " is in the mods folder already.",
+                        needs.stream().map(n -> n.who.jar.fileName()).distinct().toList()).about(depId));
+                continue;
+            }
             findings.add(new Finding(Severity.ERROR, Finding.MISSING_DEPENDENCY, "Missing mod: " + depId,
                     detail.toString(),
                     needs.size() == 1
@@ -416,7 +458,10 @@ public final class PackScanner {
      * NeoForge on 1.21.1 also accepts mods made for 1.21: any NeoForge range that includes 21.0.166 passes
      * (FancyModLoader's VersionSupportMatrix). So "[21.0.0-beta,21.1.227)" still loads on 21.1.251.
      */
-    private static boolean neoForgeSupportMatrix(Dependency dep, ScanOptions options) {
+    private static boolean loaderException(Dependency dep, ScanOptions options) {
+        // Forge 1.20.1 has one exception of its own: any Forge range that includes 47.1.79 passes (0.31.3)
+        if (dep.modId().equals("forge") && options.loader() == ScanOptions.Loader.FORGE
+                && "1.20.1".equals(options.minecraftVersion()) && dep.versionRange().contains("47.1.79")) return true;
         return dep.modId().equals("neoforge") && options.loader() != ScanOptions.Loader.FORGE
                 && "1.21.1".equals(options.minecraftVersion()) && dep.versionRange().contains("21.0.166");
     }
@@ -454,6 +499,15 @@ public final class PackScanner {
     private static boolean olderThan(ScanOptions options, String mc) {
         return options.minecraftVersion() != null
                 && ModVersion.parse(options.minecraftVersion()).compareTo(ModVersion.parse(mc)) < 0;
+    }
+
+    /**
+     * Whether the loader takes a mod for an earlier Minecraft of the same line all the same. Forge from 1.20 on doesn't,
+     * nor does NeoForge from 26.1 on: read from their own rules (0.31.3). Elsewhere it isn't known, so nothing is said.
+     */
+    private static boolean minecraftException(Dependency dep, ScanOptions options, String mc) {
+        if (options.loader() == ScanOptions.Loader.FORGE && !olderThan(options, "1.20") || mc.matches("2\\d\\..*")) return false;
+        return sameMinecraftLine(dep, mc);
     }
 
     /** "1.21.1" -> "1.21" */

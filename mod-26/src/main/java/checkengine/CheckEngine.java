@@ -83,8 +83,8 @@ public final class CheckEngine {
                     .withClickEvent(source.getServer().isDedicatedServer() ? null
                             : new ClickEvent.OpenFile(BootCheck.outputFolder().toString()))
                     .withHoverEvent(new HoverEvent.ShowText(Component.literal(path))))), false);
-            source.sendSuccess(() -> Component.literal("Send it to whoever is helping you. Names, addresses and "
-                    + "logins were removed from the copy. Nothing was sent anywhere."), false);
+            source.sendSuccess(() -> Component.literal("Send it to whoever is helping you. Check Engine removes the "
+                    + "player names, Windows names, server addresses and logins it recognises. Look it over before you share it. Nothing was sent anywhere."), false);
             return 1;
         } catch (java.io.IOException e) {
             source.sendFailure(Component.literal("Check Engine: couldn't make the help file: " + checkengine.core.ui.Problem.say(net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("checkengine"), "help file", e)));

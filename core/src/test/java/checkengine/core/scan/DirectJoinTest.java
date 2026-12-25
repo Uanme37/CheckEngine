@@ -47,6 +47,37 @@ class DirectJoinTest {
         assertTrue(GoodLaunch.titleAt(ce()) > 0, "the check before loading sees that startup worked");
     }
 
+    /** The world crashed before the player was in: loading worked all the same, so no "startup will fail again". */
+    @Test
+    void aWorldThatCrashesAsItOpensIsNotAFailedStart() throws Exception {
+        PackSnapshot mods = new PackSnapshot("2026-12-25T17:11", null, null,
+                new java.util.TreeMap<>(java.util.Map.of("demo", new PackSnapshot.Entry("Demo", "1.0", "demo-1.0.jar"))));
+        Files.createDirectories(game.resolve("mods"));
+        Files.createDirectories(ce());
+        for (boolean opened : new boolean[] {false, true}) {
+            Files.writeString(ce().resolve("crash-doctor.properties"), "session_started=" + (System.currentTimeMillis() - 60_000));
+            checkengine.core.intercept.LaunchIntercept.repeatCrash(game, ce(), mods);
+            if (opened) WorldSteps.worldOpens(ce());
+            Path reports = Files.createDirectories(game.resolve("crash-reports"));
+            Files.writeString(reports.resolve("crash-2026-12-25_17.11." + (opened ? "20" : "10") + "-client.txt"),
+                    "---- Minecraft Crash Report ----\n\nTime: 2026-12-25 17:11:20\nDescription: Ticking entity\n\n"
+                    + "java.lang.IllegalStateException: demo\n\tat demo.Mob.tick(Mob.java:1) ~[demo-1.0.jar%23!/:?] {}\n");
+            assertEquals(opened, LaunchRecord.current(ce()).gotIn());
+            assertEquals(opened, checkengine.core.intercept.LaunchIntercept.repeatCrash(game, ce(), mods) == null, "opened: " + opened);
+        }
+    }
+
+    /** After a title screen the record keeps saying title. */
+    @Test
+    void openingAWorldFromTheTitleScreenChangesNothing() throws Exception {
+        LaunchRecord.begin(ce(), System.currentTimeMillis() - 60_000);
+        GoodLaunch.reachedTitle(ce());
+        long title = GoodLaunch.titleAt(ce());
+        WorldSteps.worldOpens(ce());
+        assertEquals(LaunchRecord.TITLE, LaunchRecord.current(ce()).step());
+        assertEquals(title, GoodLaunch.titleAt(ce()));
+    }
+
     @Test
     void closedNormallyCountsAsAStartThatWorked() throws Exception {
         long saved = intoTheWorld();
@@ -71,5 +102,30 @@ class DirectJoinTest {
         Files.writeString(ce().resolve(GoodLaunch.SESSION_END), Long.toString(saved + 1000));
         assertEquals(GoodLaunch.Result.CRASHED, GoodLaunch.settle(game, ce()));
         assertFalse(Files.exists(ce().resolve(PackSnapshot.FILE)));
+    }
+
+    /** The world can crash in the half second before the game says the player is in: the save comes after the report. */
+    @Test
+    void crashedJustBeforeThePlayerWasInDoesNotCountEither() throws Exception {
+        long saved = intoTheWorld();
+        Path reports = Files.createDirectories(game.resolve("crash-reports"));
+        Path crash = Files.writeString(reports.resolve("crash-2026-12-25_17.32.27-server.txt"), "---- Minecraft Crash Report ----\n");
+        Files.setLastModifiedTime(crash, java.nio.file.attribute.FileTime.fromMillis(saved - 600));
+        Files.writeString(ce().resolve(GoodLaunch.SESSION_END), Long.toString(saved + 20));
+        LaunchRecord.begin(ce(), saved + 10_000); // settled by the next start
+        assertEquals(GoodLaunch.Result.CRASHED, GoodLaunch.settle(game, ce()));
+        assertFalse(Files.exists(ce().resolve(PackSnapshot.FILE)));
+    }
+
+    /** A crash report from an earlier launch says nothing about this one. */
+    @Test
+    void aCrashFromTheLaunchBeforeChangesNothing() throws Exception {
+        long saved = intoTheWorld();
+        Path reports = Files.createDirectories(game.resolve("crash-reports"));
+        Path crash = Files.writeString(reports.resolve("crash-2026-12-25_17.20.00-client.txt"), "---- Minecraft Crash Report ----\n");
+        Files.setLastModifiedTime(crash, java.nio.file.attribute.FileTime.fromMillis(saved - 5 * 60_000));
+        Files.writeString(ce().resolve(GoodLaunch.SESSION_END), Long.toString(saved + 1000));
+        LaunchRecord.begin(ce(), saved + 10_000);
+        assertEquals(GoodLaunch.Result.WORKED, GoodLaunch.settle(game, ce()));
     }
 }

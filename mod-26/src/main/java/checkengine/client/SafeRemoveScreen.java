@@ -36,8 +36,20 @@ final class SafeRemoveScreen {
         Path run() throws IOException;
     }
 
+    /**
+     * The same page in a round of Find the Bad Mod (0.31.1), where the search itself has the mods off. Without
+     * "Switch them back on", which would spoil the round.
+     */
+    static Screen inSearch(Screen next, List<SafeRemove.WorldHit> hits) {
+        return of(next, hits, null, true);
+    }
+
     /** The screen, or null when no world uses a removed mod. */
     static Screen of(Screen next, List<SafeRemove.WorldHit> hits, Changes changes) {
+        return of(next, hits, changes, false);
+    }
+
+    private static Screen of(Screen next, List<SafeRemove.WorldHit> hits, Changes changes, boolean search) {
         if (shown || hits.isEmpty()) return null;
         shown = true;
         List<Block> body = new ArrayList<>();
@@ -56,14 +68,14 @@ final class SafeRemoveScreen {
         body.add(new Card.Divider());
         body.add(new Card.Gap(4));
         body.add(new Card.Para(tr("checkengine.saferemove.know.1"), Kit.TEXT));
-        body.add(new Card.Para(tr("checkengine.saferemove.know.2"), Kit.MUTED));
+        body.add(new Card.Para(tr(search ? "checkengine.find.world.2" : "checkengine.saferemove.know.2"), Kit.MUTED));
         // A mod the player switched off (renamed to .disabled) can go straight back on.
         Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
         List<String> canPutBack = new ArrayList<>();
         if (changes != null) {
             for (Changes.Change c : changes.changes()) {
                 if (c.type() == Changes.Type.REMOVED && c.file() != null
-                        && Files.isRegularFile(mods.resolve(c.file() + ".disabled"))
+                        && Files.isRegularFile(checkengine.core.strip.StripMine.offFile(mods, c.file()))
                         && !Files.exists(mods.resolve(c.file()))) {
                     canPutBack.add(c.file());
                 }
@@ -86,8 +98,14 @@ final class SafeRemoveScreen {
                 .on("close", () -> go(next))
                 .on("backup", () -> backUp(names, copies, next, s -> showing = s, () -> go(next)))
                 .on("putback", () -> {
-                    for (String f : SafeRemove.switchBackOn(mods, checkengine.BootCheck.outputFolder(), canPutBack)) {
-                        CheckEngine.LOGGER.warn("Check Engine: couldn't switch {} back on", f);
+                    List<String> failed = SafeRemove.switchBackOn(mods, checkengine.BootCheck.outputFolder(), canPutBack);
+                    if (!failed.isEmpty()) { // said by name, not only logged (0.31.2)
+                        go(showing = CardScreen.page(Kit.Icon.AMBER_LAMP, tr("checkengine.saferemove.name"), tr("checkengine.find.stopped.partly.sub"), Kit.AMBER,
+                                List.of(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.saferemove.putback.failed", String.join(", ", failed)), Kit.TEXT)),
+                                List.of(new Card.Button("quit", tr("checkengine.screen.quit"))), true,
+                                List.of(new Card.Button("close", tr("checkengine.screen.continue"))), () -> go(next))
+                                .on("close", () -> go(next)).on("quit", () -> Minecraft.getInstance().stop()));
+                        return;
                     }
                     showing = null;
                     Minecraft.getInstance().stop();

@@ -66,8 +66,8 @@ final class Popup {
      */
     private static final String[][] TIPS = {
             {"load_anyway", "tip.load_anyway"}, {"quit", "tip.quit"}, {"dont_ask_again", "tip.dont_ask_again"},
-            {"go_back_to_when", "tip.go_back"}, {"go_back", "tip.go_back"}, {"find_mod", "tip.find"},
-            {"copy_for_help", "tip.copy"}};
+            {"go_back", "tip.go_back"}, {"find_mod", "tip.find"},
+            {"copy_for_help", "tip.copy"}, {"report", "help.report"}};
 
     /** The tip for a button or row with these words, or null. */
     static String tipFor(String label) {
@@ -186,7 +186,7 @@ final class Popup {
         AtomicReference<Choice> choice = new AtomicReference<>(Choice.CONTINUE);
         AtomicReference<Page> main = new AtomicReference<>();
         Runnable back = () -> frame.show(main.get(), () -> d.dispose());
-        main.set(mainPage(m, pack, choice, d,
+        main.set(m.level() == Level.ROUND ? roundPage(m, choice, frame, back) : mainPage(m, pack, choice, d,
                 () -> frame.show(stripMinePage(m, false, choice, frame, back), back),
                 () -> frame.show(goBackPage(m, choice, frame, back), back)));
         frame.show(main.get(), () -> d.dispose());
@@ -240,7 +240,8 @@ final class Popup {
         List<Section> sections = new ArrayList<>();
         List<Line> problem = new ArrayList<>();
         // a repeat crash says it as Crash Help does: "Likely: Demo Machines", the answer's sentence under it
-        if (m.answer() != null) problem.add(Line.answer(m.answer().confidence(), m.answer().word(), m.answer().name()));
+        if (m.answer() != null) problem.add(!m.answer().says() ? Line.answer(m.answer().confidence(), m.answer().name())
+                : Line.answer(m.answer().confidence(), m.answer().word(), m.answer().name()));
         for (int i = 0; i < m.problems().size(); i++) {
             problem.add(m.answer() != null ? Line.text(m.problems().get(i)) : Line.strong(m.problems().get(i)));
             if (i == 0) m.details().forEach(dl -> problem.add(Line.dim(dl)));
@@ -253,8 +254,14 @@ final class Popup {
                     Icon.CHANGED, m.changed().stream().map(Line::text).toList()));
         }
         if (!m.fixes().isEmpty()) {
-            sections.add(new Section(t("fix"), Tone.GREEN, Icon.CHECK, m.fixes().stream()
-                    .map(f -> Line.text(m.fixes().size() > 1 ? "• " + f : f)).toList()));
+            List<Line> fix = new ArrayList<>(m.fixes().stream()
+                    .map(f -> Line.text(m.fixes().size() > 1 ? "• " + f : f)).toList());
+            // the orange button is the search, the fix often isn't: say which comes first (0.31.4)
+            String find = m.stripMineConfigs() ? t("find_config") : t("find_mod");
+            if (m.level() == Level.MAY_FAIL && m.stripMine() != null && m.fixes().stream().noneMatch(f -> f.contains(find))) {
+                fix.add(Line.dim(t("didnt_help", find)));
+            }
+            sections.add(new Section(t("fix"), Tone.GREEN, Icon.CHECK, fix));
         }
         // a missing mod is only known by its ID: say so, and who may have made it
         List<Line> find = new ArrayList<>();
@@ -271,7 +278,7 @@ final class Popup {
             choice.set(Choice.QUIT);
             d.dispose();
         }));
-        if (m.goBackRun() != null) actions.add(Action.opens(t("go_back_to_when"), Tone.AMBER, openGoBack));
+        if (m.goBackRun() != null) actions.add(Action.opens(t("go_back"), Tone.AMBER, openGoBack));
         if (m.stripMine() != null) actions.add(Action.opens(m.stripMineConfigs() ? t("find_config") : t("find_mod"), Tone.AMBER, openFind));
         m.missing().stream().limit(MISSING_SHOWN).flatMap(x -> x.pages().stream())
                 .forEach(p -> actions.add(Action.opens(p.label(), Tone.GREY, () -> browse(p.url()))));
@@ -307,6 +314,47 @@ final class Popup {
         }
     }
 
+    /** "Round 3 of 9. The last round crashed while loading.": Continue, or Stop with one question before it (0.31.4). */
+    static Page roundPage(Message m, AtomicReference<Choice> choice, Frame frame, Runnable back) {
+        List<Section> sections = List.of(new Section(null, Tone.AMBER, Icon.ALERT, List.of(
+                Line.strong(m.problems().get(0)), Line.text(t("round.continue")),
+                Line.text(t(m.stripMineConfigs() ? "round.stop.configs" : "round.stop")))));
+        return new Page(Tone.AMBER, m.headline(), t("round.sub"), null, null, sections, List.of(
+                Action.does(t("stop"), Tone.GREY, () -> frame.show(stopPage(m, choice, frame, back), back)),
+                Action.closes(t("continue"), () -> frame.dialog().dispose())), null, null);
+    }
+
+    /** "Stop the search?" */
+    static Page stopPage(Message m, AtomicReference<Choice> choice, Frame frame, Runnable back) {
+        List<Section> sections = List.of(new Section(null, Tone.RED, Icon.ALERT, List.of(
+                Line.strong(t(m.stripMineConfigs() ? "round.sure.configs" : "round.sure")), Line.text(t("round.sure.closes")))));
+        return new Page(Tone.RED, t("round.ask"), t("round.ask.sub"), null, null, sections, List.of(
+                Action.does(t("round.stop_it"), Tone.AMBER, () -> stopSearch(m, choice, frame)),
+                Action.closes(t("cancel"), back)), null, null);
+    }
+
+    /**
+     * Stops it. The game found its mods before this window opened, so it can't go on with the ones that just came back:
+     * from here every way out closes it, also the window's X.
+     */
+    static void stopSearch(Message m, AtomicReference<Choice> choice, Frame frame) {
+        choice.set(Choice.QUIT);
+        Runnable quit = () -> frame.dialog().dispose();
+        try {
+            List<String> said = ((LaunchIntercept.StopSearch) m.quitFix()).stop().get();
+            List<Line> lines = new ArrayList<>();
+            for (int i = 0; i < said.size(); i++) lines.add(i == 0 ? Line.strong(said.get(i)) : Line.text(said.get(i)));
+            lines.add(Line.text(t("round.play_again")));
+            frame.show(new Page(Tone.GREEN, t("round.done"), t("round.done.sub"), null, null, List.of(
+                    new Section(null, Tone.GREEN, Icon.CHECK, lines)), List.of(Action.closes(t("quit"), quit)), null, null), quit);
+        } catch (RuntimeException e) {
+            checkengine.core.ui.Problem.record(java.nio.file.Path.of("checkengine").toAbsolutePath(), "stop the search (window)", e);
+            frame.show(new Page(Tone.RED, t("round.failed"), t("round.done.sub"), null, null, List.of(
+                    new Section(null, Tone.RED, Icon.ALERT, List.of(Line.text(t("round.failed.why"))))),
+                    List.of(Action.closes(t("quit"), quit)), null, null), quit);
+        }
+    }
+
     /** Find the Bad Config: no mod changed since the modpack last worked, but several configs did. */
     static Page findConfigPage(Message m, AtomicReference<Choice> choice, Frame frame, Runnable back) {
         int n = m.stripMineMods();
@@ -330,23 +378,28 @@ final class Popup {
         List<String> lines = m.goBack().subList(1, m.goBack().size());
         List<Line> list = new ArrayList<>();
         list.add(Line.dim(m.goBack().get(0) + "."));
-        lines.stream().limit(10).forEach(l -> list.add(l.contains("can't put it back") || l.startsWith("Can't keep")
-                ? Line.dim("• " + l) : Line.text("• " + l)));
-        if (lines.size() > 10) list.add(Line.dim(t("goback.more", lines.size() - 10)));
+        LaunchIntercept.GoBackOffer offer = m.goBackRun();
+        // With "Mods only" to choose, what happens to configs stands under "Mods and configs" (0.31.2)
+        List<String> both = offer.choice() ? lines.stream().filter(checkengine.core.strip.GoBack::aboutConfigs).toList() : List.of();
+        List<String> always = lines.stream().filter(l -> !both.contains(l)).toList();
+        addLines(list, always);
         List<Section> sections = new ArrayList<>();
         if (m.isStripMineLocked()) {
             sections.add(new Section(t("goback.unlock"), Tone.RED, Icon.ALERT, List.of(
                     Line.text(t("unlock.why")), Line.text(t("unlock.how")), Line.dim(t("unlock.then_back")))));
         }
-        LaunchIntercept.GoBackOffer offer = m.goBackRun();
+        if (offer.worlds().isEmpty() && offer.mods()) {
+            sections.add(new Section(t("goback.worlds"), Tone.AMBER, Icon.INFO, List.of(Line.text(t("goback.worlds.calm")))));
+        }
         if (!offer.worlds().isEmpty()) {
             sections.add(new Section(t("goback.worlds"), Tone.RED, Icon.ALERT, List.of(
                     Line.strong(LaunchIntercept.worldsPlayed(offer.worlds())), Line.text(t("goback.worlds.why")), Line.text(t("goback.worlds.copy")))));
         }
         sections.add(new Section(t("goback.what_changes"), Tone.AMBER, Icon.CHANGED, list));
         if (offer.choice()) {
-            sections.add(new Section(t("goback.configs"), Tone.BLUE, Icon.INFO, List.of(
-                    Line.text(t("goback.mods_only.note")), Line.text(t("goback.both.note")))));
+            List<Line> configs = new ArrayList<>(List.of(Line.text(t("goback.mods_only.note")), Line.text(t("goback.both.note"))));
+            addLines(configs, both);
+            sections.add(new Section(t("goback.configs"), Tone.BLUE, Icon.INFO, configs));
         }
         sections.add(new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(
                 Line.text(t("goback.safe.1")), Line.dim(t("goback.safe.2")))));
@@ -363,6 +416,13 @@ final class Popup {
         }
         actions.add(Action.closes(t("cancel"), back)); // not "Back": beside "Go back" it reads like the same button
         return new Page(Tone.AMBER, t("goback.title"), offer.lastWorked(), null, null, sections, actions, null, null);
+    }
+
+    /** Up to ten of these lines, what can't be done dimmed, then "...and 3 more". */
+    private static void addLines(List<Line> to, List<String> lines) {
+        lines.stream().limit(10).forEach(l -> to.add(l.contains("can't put it back") || l.startsWith("Can't keep")
+                ? Line.dim("• " + l) : Line.text("• " + l)));
+        if (lines.size() > 10) to.add(Line.dim(t("goback.more", lines.size() - 10)));
     }
 
     /** One Go back button: does it, then the game closes; if it fails, says so instead of closing. The first is copper. */
@@ -390,7 +450,7 @@ final class Popup {
         String why = checkengine.core.ui.Problem.say(e);
         List<Section> sections = List.of(
                 new Section(null, Tone.RED, Icon.ALERT, List.of(Line.text(t("goback.failed", why)), Line.dim(t("goback.failed.hint")))),
-                new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(Line.text(t("goback.failed.safe")))));
+                new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(Line.text(t("goback.failed.safe")), Line.text(t("goback.failed.back")))));
         return new Page(Tone.RED, t("goback.failed.title"), t("goback.failed.sub"), null, null, sections,
                 List.of(Action.closes(t("quit"), quit)), null, null);
     }
@@ -403,9 +463,12 @@ final class Popup {
         if (m.isStripMineLocked()) {
             List<Line> unlock = new ArrayList<>(List.of(Line.text(t("unlock.why")), Line.text(t("unlock.how")),
                     Line.dim(t("unlock.then_start"))));
-            if (stillLocked) unlock.add(Line.strong(t("unlock.still")));
+            if (stillLocked) unlock.add(0, Line.red(t("unlock.still"))); // first: what the press just now came to
             sections.add(new Section(t("find.unlock"), Tone.RED, Icon.ALERT, unlock));
         }
+        // before how it works: the one line that can cost a world (0.31.4)
+        sections.add(new Section(null, Tone.RED, Icon.ALERT, List.of(
+                Line.strong(t("find.world.1")), Line.text(t("find.world.2")))));
         sections.add(new Section(t("find.how"), Tone.AMBER, Icon.INFO, List.of(
                 Line.text(t("find.how.1")), Line.text(t(m.level() == Level.STOPPED ? "find.how.2.stop" : "find.how.2")), Line.text(t("find.how.3")))));
         sections.add(new Section(t("safe"), Tone.GREEN, Icon.CHECK, List.of(
@@ -433,8 +496,9 @@ final class Popup {
         String meaning = of.code() == null || !Lang.has("window.code." + of.code()) ? null : t("code." + of.code());
         if (meaning != null) lines.add(Line.dim(meaning));
         lines.add(Line.dim(t("help.safe")));
+        lines.add(Line.dim(t("help.report")));
         List<Action> actions = new ArrayList<>();
-        actions.add(Action.opens(t("copy_for_help"), Tone.GREY, () -> frame.show(copiedPage(of, back), back)));
+        actions.add(Action.opens(t("copy_for_help"), Tone.GREY, () -> frame.show(copiedPage(of, frame.gameDir(), back), back)));
         if (pack.supportLink() != null) {
             String link = pack.supportLink();
             actions.add(Action.opens(UiText.helpLinkLabel(pack.headlineName(), link), Tone.GREY, () -> browse(link)));
@@ -447,17 +511,22 @@ final class Popup {
 
     /** The text Copy for help puts on the clipboard for a page. */
     static String copyText(Page p) {
+        return copyText(p, null);
+    }
+
+    /** The same, knowing the game's folder: its name, its worlds and the player's name in its log are taken out (0.31.4). */
+    static String copyText(Page p, Path gameDir) {
         List<String> text = new ArrayList<>();
         for (Section s : p.sections()) {
             if (s.title() != null) text.add(UiText.sentence(s.title()));
             s.lines().forEach(l -> text.add(l.text()));
         }
-        return CrashHelp.forScreen(UiText.afterName(p.headline()), p.code(), text, null, null, null);
+        return CrashHelp.forScreen(UiText.afterName(p.headline()), p.code(), text, null, null, gameDir == null ? null : gameDir.resolve("checkengine"));
     }
 
     /** Copy for help: what this page says and the versions go on the clipboard; shows exactly what was copied. */
-    static Page copiedPage(Page p, Runnable back) {
-        String message = copyText(p);
+    static Page copiedPage(Page p, Path gameDir, Runnable back) {
+        String message = copyText(p, gameDir);
         try {
             java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(message), null);
         } catch (RuntimeException ignored) {
@@ -478,10 +547,12 @@ final class Popup {
 
     /** Fallback when the window can't open: the plain system box (TinyFD if it's there), Yes = quit. */
     static Choice simple(Message m) throws Exception {
-        String text = (m.toText() + "\n\n" + t("simple.ask")).replace('"', '`').replace('\'', '`');
+        boolean round = m.level() == Level.ROUND;
+        String text = (m.toText() + "\n\n" + t(round ? "simple.ask.round" : "simple.ask")).replace('"', '`').replace('\'', '`');
         Class<?> tfd = Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs");
         Object yes = tfd.getMethod("tinyfd_messageBox", CharSequence.class, CharSequence.class, CharSequence.class,
                 CharSequence.class, boolean.class).invoke(null, "Check Engine", text, "yesno", "error", true);
+        if (round && Boolean.TRUE.equals(yes)) m.quitFix().run();
         return Boolean.TRUE.equals(yes) ? Choice.QUIT : Choice.CONTINUE;
     }
 
@@ -518,7 +589,7 @@ final class Popup {
             Runnable back = () -> show(page, escape);
             self[0] = new CardPanel(page, !helpPage, letters, scale, displayScale(), escape,
                     () -> show(helpPage(page, pack, this, back), back),
-                    () -> show(copiedPage(page, back), back));
+                    () -> show(copiedPage(page, gameDir, back), back));
             boolean first = dialog.getContentPane() == null || !(dialog.getContentPane() instanceof CardPanel);
             java.awt.Point centre = first ? null : new java.awt.Point(dialog.getX() + dialog.getWidth() / 2, dialog.getY() + dialog.getHeight() / 2);
             dialog.setContentPane(self[0]);

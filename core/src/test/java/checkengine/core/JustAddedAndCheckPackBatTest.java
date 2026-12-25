@@ -74,7 +74,7 @@ class JustAddedAndCheckPackBatTest {
     @Test
     void aLeadForAJustAddedModSaysTurnItOff() {
         String fix = "Try updating Demo Machines first. If it still crashes, press Find the Bad Mod to search for the real one.";
-        assertEquals("Turn Demo Machines off first: it was added right before this crash. If it still crashes, press "
+        assertEquals("Turn Demo Machines off first: it is new since the modpack last worked. If it still crashes, press "
                 + "Find the Bad Mod to search for the real one.", CrashTranslator.forJustAdded(fix));
     }
 
@@ -83,7 +83,7 @@ class JustAddedAndCheckPackBatTest {
         String fix = "If there's a newer version of Demo Machines, update it. If you already have the newest one, remove "
                 + "Demo Machines or send this crash report to its author.";
         String said = CrashTranslator.forJustAdded(fix);
-        assertTrue(said.startsWith("Turn Demo Machines off: it was added right before this crash."), said);
+        assertTrue(said.startsWith("Turn Demo Machines off: it is new since the modpack last worked."), said);
         assertFalse(said.contains("update it."), said);
     }
 
@@ -101,7 +101,8 @@ class JustAddedAndCheckPackBatTest {
         assertTrue(c.headlineJustAdded());
         String msg = CrashHelp.message(c, pack(), null);
         assertTrue(msg.contains("**Fix:** Turn Demo Machines"), msg);
-        assertTrue(msg.contains("off first: it was added right before this crash."), msg);
+        assertTrue(msg.contains("off first: it is new since the modpack last worked ("
+                + checkengine.core.ui.UiText.date("2026-12-18T18:41") + ")."), msg);
         assertFalse(msg.contains("Try updating"), msg);
     }
 

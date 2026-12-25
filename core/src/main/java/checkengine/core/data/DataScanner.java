@@ -94,7 +94,7 @@ public final class DataScanner {
         count(Kind.RECIPE);
         // A recipe type from a missing mod means the whole recipe can't load.
         if (obj.get("type") instanceof String type) use(new Ref(Kind.RECIPE, id, source, type));
-        walk(obj, v -> use(new Ref(Kind.RECIPE, id, source, v)), "item", "id");
+        walkItems(obj, v -> use(new Ref(Kind.RECIPE, id, source, v)));
         // Since 1.21.2 ingredients are plain strings: "ingredients": ["mod:gear"], "key": {"A": "mod:gear"}.
         ingredients(obj, v -> use(new Ref(Kind.RECIPE, id, source, v)), false);
         // Every output, including a machine's second and third ones that the game's own recipe list leaves out.
@@ -129,6 +129,7 @@ public final class DataScanner {
         if (node instanceof Map<?, ?> map) {
             if (isConditional(map)) return;
             for (Map.Entry<?, ?> e : map.entrySet()) {
+                if (ITEM_DATA.contains(e.getKey()) && !(e.getValue() instanceof String)) continue;
                 boolean in = inside || INGREDIENT_KEYS.contains(e.getKey());
                 if (e.getValue() instanceof String s) {
                     if (in && !"tag".equals(e.getKey()) && !"type".equals(e.getKey()) && !s.startsWith("#")) found.accept(s);
@@ -343,16 +344,26 @@ public final class DataScanner {
                 || obj.containsKey("fabric:load_conditions");
     }
 
-    /** Calls {@code found} for every string value of the given keys, anywhere in the tree. */
-    private static void walk(Object node, Consumer<String> found, String... keys) {
+    /** Extra data on an item: its ids can mean anything (a story, a page, a gun's skin), not only items. */
+    private static final Set<String> ITEM_DATA = Set.of("components", "nbt", "tag", "data", "custom_data", "minecraft:custom_data");
+
+    /**
+     * Calls {@code found} for every "item", and every "id" that is an item's: not one inside an item's extra data, and
+     * not one next to a "type" of another kind, like a gun pack's {"type": "gun", "id": "demoguns:rifle"} (0.31.3).
+     */
+    private static void walkItems(Object node, Consumer<String> found) {
         if (node instanceof Map<?, ?> map) {
             if (isConditional(map)) return;
+            boolean otherKind = map.get("type") instanceof String t && t.indexOf(':') < 0 && !t.equals("item");
             for (Map.Entry<?, ?> e : map.entrySet()) {
-                if (e.getValue() instanceof String s && List.of(keys).contains(e.getKey())) found.accept(s);
-                else walk(e.getValue(), found, keys);
+                if (e.getValue() instanceof String s) {
+                    if ("item".equals(e.getKey()) || "id".equals(e.getKey()) && !otherKind) found.accept(s);
+                } else if (!ITEM_DATA.contains(e.getKey())) {
+                    walkItems(e.getValue(), found);
+                }
             }
         } else if (node instanceof List<?> list) {
-            for (Object o : list) walk(o, found, keys);
+            for (Object o : list) walkItems(o, found);
         }
     }
 

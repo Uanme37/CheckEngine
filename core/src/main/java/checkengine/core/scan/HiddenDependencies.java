@@ -5,6 +5,8 @@ import checkengine.core.scan.Finding.Severity;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -16,7 +18,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Finds mods whose main class uses another mod's code without listing it as a dependency. NeoForge can't warn
+ * Finds mods whose main class uses another mod's code without listing it as a dependency. The loader can't warn
  * about these, so the game just crashes with NoClassDefFoundError (e.g. Bobber Detector using Create).
  * Only the {@code @Mod} classes are checked: code there runs while loading, so a missing mod really crashes it.
  */
@@ -66,8 +68,11 @@ public final class HiddenDependencies {
     /**
      * @param jars      jars that get loaded
      * @param installed every mod id that's installed (top level or bundled)
+     * @param loader    "Forge" or "NeoForge", for the text
+     * @param cacheFile what each jar's main code uses, kept between starts, or null to keep nothing (outside the game)
      */
-    static List<Finding> check(List<ModJar> jars, Set<String> installed) {
+    static List<Finding> check(List<ModJar> jars, Set<String> installed, String loader, Path cacheFile) {
+        Cache cache = cacheFile == null ? null : Cache.load(cacheFile);
         Map<String, String> missing = new LinkedHashMap<>();
         PACKAGES.forEach((pkg, id) -> {
             if (!installed.contains(id)) missing.put(pkg, id);
@@ -76,7 +81,8 @@ public final class HiddenDependencies {
         if (missing.isEmpty()) return out;
         for (ModJar jar : jars) {
             if ((jar.kind() != ModJar.Kind.NEOFORGE && jar.kind() != ModJar.Kind.FORGE) || jar.mods().isEmpty()) continue;
-            Set<String> uses = usesFromModClasses(jar, missing);
+            Set<String> uses = new LinkedHashSet<>(cache == null ? usesFromModClasses(jar) : cache.uses(jar));
+            uses.retainAll(missing.values());
             // Declared dependencies are already reported as plain missing mods.
             jar.mods().forEach(m -> m.dependencies().forEach(d -> uses.remove(d.modId())));
             if (uses.isEmpty()) continue;
@@ -85,16 +91,70 @@ public final class HiddenDependencies {
                 out.add(new Finding(Severity.ERROR, Finding.MISSING_DEPENDENCY,
                         "Hidden missing mod: " + name + " uses " + id,
                         name + "'s main code uses " + id + ", but " + id + " isn't installed. The mod doesn't list "
-                                + id + " as something it needs, so NeoForge can't warn you: the game will most "
+                                + id + " as something it needs, so " + loader + " can't warn you: the game will most "
                                 + "likely crash while loading with \"NoClassDefFoundError\".",
                         "Install " + id + ", or remove " + name + ".", List.of(jar.fileName()))
                         .kind("hidden").about(jar.mods().get(0).modId() + "+" + id));
             }
         }
+        if (cache != null) cache.save(cacheFile);
         return out;
     }
 
-    private static Set<String> usesFromModClasses(ModJar jar, Map<String, String> missing) {
+    public static final String CACHE_FILE = "jar-uses.txt";
+
+    /**
+     * Every known mod that a jar's main code uses, per jar (its name, size and date), so that a start only opens the
+     * jars that are new (0.31.3): reading every class of every mod was two thirds of a scan.
+     */
+    private static final class Cache {
+        /** Another list of known mods makes every kept answer old. */
+        private static final String HEAD = "Check Engine: which known mods each jar's main code uses, v1 "
+                + Integer.toHexString(PACKAGES.toString().hashCode());
+        private final Map<String, String> old = new java.util.HashMap<>(), now = new java.util.TreeMap<>();
+
+        static Cache load(Path file) {
+            Cache c = new Cache();
+            try {
+                List<String> lines = Files.isRegularFile(file) ? Files.readAllLines(file, StandardCharsets.UTF_8) : List.of();
+                if (lines.isEmpty() || !lines.get(0).equals(HEAD)) return c;
+                for (String l : lines.subList(1, lines.size())) {
+                    int at = l.lastIndexOf('|');
+                    if (at > 0) c.old.put(l.substring(0, at), l.substring(at + 1));
+                }
+            } catch (IOException | RuntimeException e) {
+                c.old.clear(); // read the jars again
+            }
+            return c;
+        }
+
+        Set<String> uses(ModJar jar) {
+            String key;
+            try {
+                key = jar.fileName() + "|" + Files.size(jar.file()) + "|" + Files.getLastModifiedTime(jar.file()).toMillis();
+            } catch (IOException e) {
+                return Set.of();
+            }
+            String kept = old.get(key);
+            Set<String> uses = kept == null ? usesFromModClasses(jar) : kept.isEmpty() ? Set.of() : Set.of(kept.split(","));
+            now.put(key, String.join(",", uses));
+            return uses;
+        }
+
+        void save(Path file) {
+            if (now.equals(old)) return;
+            List<String> lines = new ArrayList<>(List.of(HEAD));
+            now.forEach((k, v) -> lines.add(k + "|" + v));
+            try {
+                Files.createDirectories(file.getParent());
+                Files.write(file, lines, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                // the next start reads the jars again
+            }
+        }
+    }
+
+    private static Set<String> usesFromModClasses(ModJar jar) {
         Set<String> uses = new LinkedHashSet<>();
         try (ZipFile zip = new ZipFile(jar.file().toFile())) {
             Enumeration<? extends ZipEntry> entries = zip.entries();
@@ -106,7 +166,7 @@ public final class HiddenDependencies {
                     text = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
                 }
                 if (MOD_ANNOTATIONS.stream().noneMatch(text::contains)) continue;
-                missing.forEach((pkg, id) -> {
+                PACKAGES.forEach((pkg, id) -> {
                     if (refersTo(text, pkg) && !ownPackage(e.getName(), pkg) && !checksFor(text, id)) uses.add(id);
                 });
             }

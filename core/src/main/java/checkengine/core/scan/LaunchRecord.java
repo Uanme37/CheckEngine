@@ -31,6 +31,9 @@ public final class LaunchRecord {
     /** Set once this launch got into a world (0.31): kept through leaving it again. */
     static final String IN_WORLD = "in_world";
 
+    /** Set for a launch that is a round of Find the Bad Mod or the settings search (0.31.4). */
+    static final String SEARCH = "search_round";
+
     /** Shared by every part of Check Engine in this game (they don't share classes): when this launch began. */
     static final String PROPERTY = "checkengine.launch.started";
 
@@ -110,6 +113,7 @@ public final class LaunchRecord {
                 p.setProperty("previous_step", old.getProperty("step", LOADING));
                 p.setProperty("previous_now", old.getProperty("now", old.getProperty("step", LOADING)));
                 if (old.getProperty(IN_WORLD) != null) p.setProperty("previous_" + IN_WORLD, "true");
+                if (old.getProperty(SEARCH) != null) p.setProperty("previous_" + SEARCH, "true");
                 // what that launch left behind, kept here because this launch overwrites both files (0.28)
                 long was = Long.parseLong(current.strip());
                 long ended = GoodLaunch.endOf(checkEngineFolder, was);
@@ -191,6 +195,23 @@ public final class LaunchRecord {
      */
     public static boolean previousWasInWorld(Path checkEngineFolder) {
         return load(checkEngineFolder).getProperty("previous_" + IN_WORLD) != null;
+    }
+
+    /** This launch is a round of a search: how it ends says nothing about the modpack as the player has it (0.31.4). */
+    public static synchronized void searchRound(Path checkEngineFolder) {
+        try {
+            Properties p = load(checkEngineFolder);
+            if (p.getProperty("started") == null || p.getProperty(SEARCH) != null) return;
+            p.setProperty(SEARCH, "true");
+            save(checkEngineFolder, p);
+        } catch (IOException | RuntimeException ignored) {
+            // then this round is written down like any other launch
+        }
+    }
+
+    /** Whether the launch before this one was a round of a search. */
+    static boolean previousWasSearchRound(Path checkEngineFolder) {
+        return load(checkEngineFolder).getProperty("previous_" + SEARCH) != null;
     }
 
     /** The last "still alive" stamp of the launch before this one, or -1 when it wrote none (under 60 s, or 0.27). */

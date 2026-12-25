@@ -105,9 +105,15 @@ public final class SetupCheck {
         if (oneDrive) {
             return new Warning("ignore_folder_onedrive", "CE-13", t("label.CE-13"), t("folder.onedrive.title"),
                     t("folder.panel"), t("folder.onedrive.problem"), t("folder.onedrive.detail"), t("folder.onedrive.fix"),
-                    null, false);
+                    moveSteps(gameDir), false);
         }
         return null;
+    }
+
+    /** How to move a modpack in its launcher: dragged away by hand, the launcher loses it (0.31.4). */
+    private static String moveSteps(Path gameDir) {
+        return t(checkengine.core.scan.Launcher.prismLike(gameDir) ? "steps.prism.folder"
+                : Files.isRegularFile(gameDir.resolve("minecraftinstance.json")) ? "steps.curseforge.folder" : "steps.other.folder");
     }
 
     /**
@@ -132,6 +138,7 @@ public final class SetupCheck {
         // Less than 2 GB on top of what loading alone used leaves no room for a world: that's an out-of-memory crash.
         boolean noRoom = facts.measuredMb() > 0 && maxHeapMb < facts.measuredMb() + 2048;
         if (maxHeapMb <= 0) return null;
+        if (playsFine(gameDir, maxHeapMb)) return null;
         if (!noRoom && (maxHeapMb >= need * 60 / 100 || need - maxHeapMb < 1536)) return null;
         // The recommendation is what plays best, not a must: not every PC has that much. The least that should load
         // is about 60% of it, so that's what the fix asks for first.
@@ -161,6 +168,19 @@ public final class SetupCheck {
                 t("memory.detail", facts.modCount(), gb(maxHeapMb)), fix, note, true);
     }
 
+    /**
+     * Whether the last session that worked ran on this same memory, with about this many mods, and nothing crashed
+     * since (0.31.3): then the estimate is wrong for this modpack, and the window would come before every start.
+     */
+    private static boolean playsFine(Path gameDir, long maxHeapMb) {
+        Path folder = gameDir.resolve("checkengine");
+        long good = checkengine.core.crash.CrashDoctor.lastGoodStart(folder);
+        RamAdvisor.Reading r = RamAdvisor.reading(gameDir);
+        return good > 0 && r != null && Math.abs(r.maxMb() - maxHeapMb) <= 64 && Math.abs(r.at() - good) < 10 * 60_000
+                && !r.otherModpack(RamAdvisor.jarCount(gameDir.resolve("mods")))
+                && !checkengine.core.crash.CrashDoctor.crashedSinceItWorked(gameDir, folder);
+    }
+
     /** A sentence of the window, from the text file. */
     private static String t(String key, Object... args) {
         return LaunchIntercept.t(key, args);
@@ -181,12 +201,12 @@ public final class SetupCheck {
     private static String launcherSteps(Path gameDir, String what, String value) {
         boolean memory = what.equals("memory");
         String to = value == null ? "." : " > " + value + ".";
+        // Prism first: a modpack brought over from CurseForge keeps CurseForge's file in its game folder (0.31.3)
+        if (checkengine.core.scan.Launcher.prismLike(gameDir)) {
+            return t(memory ? "steps.prism.memory" : "steps.prism.java") + to;
+        }
         if (Files.isRegularFile(gameDir.resolve("minecraftinstance.json"))) {
             return t(memory ? "steps.curseforge.memory" : "steps.curseforge.java") + to;
-        }
-        Path parent = gameDir.toAbsolutePath().getParent();
-        if (parent != null && Files.isRegularFile(parent.resolve("instance.cfg"))) {
-            return t(memory ? "steps.prism.memory" : "steps.prism.java") + to;
         }
         if (value == null) return memory ? t("steps.other.memory") : t("steps.other.java");
         return memory ? t("steps.other.memory_to", value) : t("steps.other.java_to", value);

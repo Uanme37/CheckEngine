@@ -91,25 +91,26 @@ public final class JoinFix {
     public static List<String> apply(List<Step> steps, Path modsDir, Path checkEngineFolder) throws IOException {
         if (!steps.isEmpty()) GoodLaunch.changedOnDisk(checkEngineFolder);
         List<String> done = new ArrayList<>();
-        List<String> undo = new ArrayList<>();
+        // What earlier fixes switched off and is still off stays on the list: one Undo brings all of it back (0.31.2)
+        List<String> undo = new ArrayList<>(stillToUndo(modsDir, checkEngineFolder));
         for (Step s : steps) {
             try {
                 switch (s.action()) {
                     case SWITCH_OFF -> {
                         String file = s.jar().getFileName().toString();
                         Path folder = s.jar().getParent();
+                        // On the list before it is renamed (0.31.2), so a fix cut short can be undone too
+                        undo.removeIf(l -> l.equals("enable\t" + file + ".disabled") || l.equals("pending\t" + file));
+                        undo.add("enable\t" + file + ".disabled");
+                        write(checkEngineFolder, undo);
                         // Never overwrites, and a jar the game holds open (NeoForge 26.1 holds them all) is switched
                         // off at the next start instead, like Go back does (2026-12-02)
                         List<String> locked = checkengine.core.strip.StripMine.switchOff(folder, List.of(file));
                         if (!locked.isEmpty()) {
-                            undo.add("pending\t" + file);
+                            undo.set(undo.size() - 1, "pending\t" + file);
+                            write(checkEngineFolder, undo);
                             done.add(s.name() + LATER);
-                        } else if (Files.exists(s.jar())) {
-                            checkengine.core.ui.Problem.record(checkEngineFolder, "join fix",
-                                    new IllegalStateException(file + ": a switched-off copy is already there"));
-                            done.add(String.format(CANT, s.name()));
                         } else {
-                            undo.add("enable\t" + file + ".disabled");
                             done.add("Switched off " + s.name());
                         }
                     }
@@ -121,11 +122,38 @@ public final class JoinFix {
                 done.add(String.format(CANT, s.name()));
             }
         }
-        if (!undo.isEmpty()) {
-            Files.createDirectories(checkEngineFolder);
-            Files.write(checkEngineFolder.resolve(UNDO_FILE), undo, StandardCharsets.UTF_8);
-        }
         return done;
+    }
+
+    private static void write(Path checkEngineFolder, List<String> undo) throws IOException {
+        Files.createDirectories(checkEngineFolder);
+        Path tmp = checkEngineFolder.resolve(UNDO_FILE + ".tmp");
+        Files.write(tmp, undo, StandardCharsets.UTF_8);
+        Files.move(tmp, checkEngineFolder.resolve(UNDO_FILE), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static List<String> stillToUndo(Path modsDir, Path checkEngineFolder) {
+        Path file = checkEngineFolder.resolve(UNDO_FILE);
+        if (!Files.isRegularFile(file)) return List.of();
+        try {
+            return Files.readAllLines(file, StandardCharsets.UTF_8).stream().filter(line -> {
+                String name = jar(line);
+                if (name == null) return false;
+                boolean on = Files.exists(modsDir.resolve(name));
+                if (line.startsWith("remove\t")) return on;
+                return on ? checkengine.core.strip.StripMine.isPending(modsDir, name)
+                        : Files.isRegularFile(checkengine.core.strip.StripMine.offFile(modsDir, name));
+            }).toList();
+        } catch (IOException | RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    /** The jar a line of the undo list is about, by its name when it is on; null for anything but a plain file name. */
+    private static String jar(String line) {
+        String[] p = line.split("\t", 2);
+        if (p.length < 2 || !checkengine.core.strip.StripMine.jarName(p[1])) return null;
+        return p[0].equals("enable") && p[1].endsWith(".disabled") ? p[1].substring(0, p[1].length() - ".disabled".length()) : p[1];
     }
 
     /** Whether a line {@link #apply} returned is a change (so the page says MODS FIXED and offers Undo). */
@@ -147,9 +175,9 @@ public final class JoinFix {
         try {
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
                 String[] p = line.split("\t", 2);
-                if (p.length < 2 || p[0].equals("remove")) continue;
-                String name = p[1].endsWith(".disabled") ? p[1].substring(0, p[1].length() - ".disabled".length()) : p[1];
-                Path off = modsDir.resolve(name + ".disabled");
+                String name = jar(line);
+                if (name == null || p[0].equals("remove")) continue;
+                Path off = checkengine.core.strip.StripMine.offFile(modsDir, name);
                 if (p[0].equals("pending") && Files.isRegularFile(modsDir.resolve(name))) {
                     if (checkengine.core.strip.StripMine.isPending(modsDir, name)) some = true;
                     continue;
@@ -174,33 +202,23 @@ public final class JoinFix {
         GoodLaunch.changedOnDisk(checkEngineFolder);
         int n = 0;
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-            String[] p = line.split("\t", 2);
-            if (p.length < 2) continue;
-            Path jar = modsDir.resolve(p[1]);
-            if (p[0].equals("pending")) {
+            String name = jar(line);
+            if (name == null) continue;
+            if (line.startsWith("pending\t")) {
                 // not switched off yet (the game held it open): take it off the list, or switch it back on if a
                 // start in between already did it
-                checkengine.core.strip.StripMine.removePending(modsDir, List.of(p[1]));
-                Path off = modsDir.resolve(p[1] + ".disabled");
-                if (Files.isRegularFile(off) && !Files.exists(modsDir.resolve(p[1]))) Files.move(off, modsDir.resolve(p[1]));
+                checkengine.core.strip.StripMine.removePending(modsDir, List.of(name));
+                checkengine.core.strip.StripMine.switchOn(modsDir, name);
                 n++;
-            } else if (p[0].equals("enable") && Files.isRegularFile(jar)) {
-                String name = p[1].endsWith(".disabled") ? p[1].substring(0, p[1].length() - ".disabled".length()) : p[1];
-                if (Files.exists(modsDir.resolve(name))) continue; // it is back already: never write over the player's file
-                Files.move(jar, modsDir.resolve(name));
-                n++;
-            } else if (p[0].equals("remove") && Files.isRegularFile(jar)) {
-                switchOff(jar);
+            } else if (line.startsWith("enable\t")) {
+                // false when it is back already: never written over the player's file
+                if (checkengine.core.strip.StripMine.switchOn(modsDir, name)) n++;
+            } else if (line.startsWith("remove\t") && Files.isRegularFile(modsDir.resolve(name))) {
+                checkengine.core.strip.StripMine.switchOff(modsDir, List.of(name)); // never over another switched-off file
                 n++;
             }
         }
         Files.delete(file);
         return n;
-    }
-
-    /** Never deletes a player's file: renames it to .disabled. */
-    private static Path switchOff(Path jar) throws IOException {
-        Path off = jar.resolveSibling(jar.getFileName() + ".disabled");
-        return Files.move(jar, off, StandardCopyOption.REPLACE_EXISTING);
     }
 }

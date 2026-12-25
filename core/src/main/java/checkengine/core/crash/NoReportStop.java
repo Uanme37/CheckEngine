@@ -35,8 +35,6 @@ public final class NoReportStop {
     private static final Pattern CONFLICT = Pattern.compile(
             "conflict\\. Skipping ([A-Za-z0-9_.$-]+\\.json):([^\\s>]+?)->[^\\n]*?"
                     + "(?:already redirected by|previously written by|merged by) ([A-Za-z0-9_.$-]+\\.json)");
-    /** The time a log line begins with: "[14:16:32]" or "[11Dec2026 14:16:32.123]". */
-    private static final Pattern LINE_TIME = Pattern.compile("^\\[(?:\\d{2}\\w{3}\\d{4} )?(\\d{2}):(\\d{2}):(\\d{2})");
 
     /**
      * A log may begin this long before Check Engine's own first moment in that launch (the loader starting up: about
@@ -160,10 +158,10 @@ public final class NoReportStop {
      */
     static long gap(String firstLine, long started) {
         if (firstLine == null) return -1;
-        Matcher m = LINE_TIME.matcher(firstLine);
-        if (!m.find()) return -1;
+        String at = LogStamp.time(firstLine);
+        if (at == null) return -1;
         LocalDateTime launch = LocalDateTime.ofInstant(Instant.ofEpochMilli(started), ZoneId.systemDefault());
-        LocalTime time = LocalTime.of(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)));
+        LocalTime time = LocalTime.parse(at);
         LocalDateTime began = launch.toLocalDate().atTime(time);
         if (began.isAfter(launch.plus(AFTER))) began = began.minusDays(1);
         Duration gap = Duration.between(began, launch);

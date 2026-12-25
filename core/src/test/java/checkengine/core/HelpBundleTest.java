@@ -86,12 +86,13 @@ class HelpBundleTest {
                 "[Render thread/INFO]: [System] [CHAT] Steve99 joined the game",
                 "[Render thread/INFO]: [System] [CHAT] <Steve99> hi",
                 "[Server thread/INFO]: Steve99 lost connection: Disconnected",
-                "[Server thread/INFO]: Steve99_alt joined the game"));
+                "[Server thread/INFO]: Steve99_alt joined the game",
+                "[main/INFO]: reading Steve99_old.json"));
         assertFalse(text.contains("Steve99 "), text);
         assertFalse(text.contains("<Steve99>"), text);
-        assertTrue(text.contains("<player> joined the game"), text);
-        assertTrue(text.contains("<<player>> hi"), text);
-        assertTrue(text.contains("Steve99_alt joined"), "only the whole name: " + text);
+        assertTrue(text.contains("[2 chat lines removed]"), text);
+        assertTrue(text.contains("<player> joined the game"), "Steve99_alt is another player: " + text);
+        assertTrue(text.contains("Steve99_old.json"), "only the whole name: " + text);
     }
 
     /** Names on a server log come from its "UUID of player" and "logged in" lines. */

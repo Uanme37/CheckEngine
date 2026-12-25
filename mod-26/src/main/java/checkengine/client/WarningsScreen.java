@@ -233,7 +233,7 @@ final class WarningsScreen {
                     // amber when a mod is still on until the next start: it is not "back to how you had it" yet
                     boolean all = true;
                     try {
-                        GoBack.PutBackResult done = GoBack.putBackNow(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
+                        GoBack.PutBackResult done = GoBack.putBackNow(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder(), true);
                         checkengine.core.strip.GoBackPlans.refresh(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
                         said.addAll(putBackSaid(done, tr("checkengine.settings.putback.nothing")));
                         all = done.complete();

@@ -40,6 +40,13 @@ public final class JarReader {
     }
 
     /** Loader plug-ins (ModLauncher services): not mods, but they load fine and often matter (e.g. Connector). */
+    /** Scalable Cat's Force has no mod ID anywhere in its jar: the class it registers says what it is (0.31.4). */
+    private static final String SCALA = "kotori_scala", SCALA_CLASS = "com.kotori316.scala_lib.";
+    private static final List<String> LANGUAGE_SERVICES = List.of(
+            "META-INF/services/net.minecraftforge.forgespi.language.IModLanguageProvider",
+            "META-INF/services/net.neoforged.neoforgespi.language.IModLanguageProvider",
+            "META-INF/services/net.neoforged.neoforgespi.language.IModLanguageLoader");
+
     static final List<String> SERVICES = List.of(
             "META-INF/services/cpw.mods.modlauncher.api.ITransformationService",
             "META-INF/services/cpw.mods.modlauncher.serviceapi.ILaunchPluginService",
@@ -78,7 +85,7 @@ public final class JarReader {
                 ZipEntry e = zip.getEntry(name);
                 if (e == null) return null;
                 try (InputStream in = zip.getInputStream(e)) {
-                    return in.readAllBytes();
+                    return bytes(name, in);
                 }
             };
             return read(file, entries, 0, legacy).withJava(javaFor(zip));
@@ -127,6 +134,14 @@ public final class JarReader {
             return new ModJar(file, ModJar.Kind.LIBRARY, List.of(), List.copyOf(nested), null);
         }
 
+        for (String s : LANGUAGE_SERVICES) {
+            byte[] says = entries.get(s);
+            if (says == null || !text(says).contains(SCALA_CLASS)) continue;
+            nested = new java.util.ArrayList<>(nested);
+            nested.add(new ModInfo(SCALA, jarVersion != null ? jarVersion : "unknown", "Scalable Cat's Force", List.of()));
+            return new ModJar(file, ModJar.Kind.LIBRARY, List.of(), List.copyOf(nested), null);
+        }
+
         // Some jars carry both: mods.toml for 1.20.1 Forge and neoforge.mods.toml for 1.21 NeoForge.
         // The loader only reads its own, so read the one this pack's loader would.
         byte[] neo = entries.get(NEO_TOML);
@@ -167,6 +182,17 @@ public final class JarReader {
         }
     }
 
+    /**
+     * The languages a mod can be written in, by the name in its modLoader line, which is also the ID of the mod that
+     * teaches the game that language. Only ones seen in real jars, asked for and provided (0.31.4): Kotlin for Forge,
+     * Scalable Cat's Force, GroovyModLoader, Kritter. Any other is left to the loader's own message.
+     */
+    private static final java.util.Set<String> LANGUAGES = java.util.Set.of("kotlinforforge", SCALA, "gml", "kritter");
+
+    static boolean isLanguage(String modLoader) {
+        return LANGUAGES.contains(modLoader);
+    }
+
     /** Turns neoforge.mods.toml text into mods. Public so the in-game side can reuse it. */
     public static List<ModInfo> modsFromToml(String tomlText, String jarVersion) {
         return modsFromToml(tomlText, jarVersion, true);
@@ -181,6 +207,10 @@ public final class JarReader {
         Map<String, Object> toml = Toml.parse(tomlText);
         Map<String, Object> depsTable = toml.get("dependencies") instanceof Map<?, ?> m
                 ? (Map<String, Object>) m : Map.of();
+        // A mod written in Kotlin loads through Kotlin for Forge: without it the loader stops, also when the mod doesn't
+        // list it as something it needs (0.31.3; the other languages 0.31.4). Any version: the loader's own message
+        // covers a wrong one.
+        String language = str(toml.get("modLoader"));
         List<ModInfo> mods = new ArrayList<>();
         for (Map<String, Object> mod : tables(toml.get("mods"))) {
             String id = str(mod.get("modId"));
@@ -205,6 +235,11 @@ public final class JarReader {
                 deps.add(new Dependency(depId, type, VersionRange.parseLenient(str(d.get("versionRange"))),
                         Dependency.DepSide.parse(str(d.get("side"))), str(d.get("reason")),
                         str(d.get("referralUrl"))));
+            }
+            if (language != null && LANGUAGES.contains(language) && !id.equals(language)
+                    && deps.stream().noneMatch(d -> d.modId().equals(language))) {
+                deps.add(new Dependency(language, Dependency.Type.REQUIRED, VersionRange.parseLenient("*"),
+                        Dependency.DepSide.BOTH, null, null));
             }
             String displayTest = str(mod.get("displayTest"));
             mods.add(new ModInfo(id, version, str(mod.get("displayName")), List.copyOf(deps),
@@ -260,6 +295,18 @@ public final class JarReader {
         return List.copyOf(found);
     }
 
+    /** An info file is a few KB. One far bigger is damaged or made to use up the memory (0.31.4). */
+    private static final int MAX_INFO = 1024 * 1024;
+
+    private static byte[] bytes(String name, InputStream in) throws IOException {
+        if (name.endsWith(".jar")) return in.readAllBytes();
+        // a signed jar lists every file it has in its manifest
+        int max = name.equals(MANIFEST) ? 32 * MAX_INFO : MAX_INFO;
+        byte[] b = in.readNBytes(max + 1);
+        if (b.length > max) throw new IOException("its " + name.substring(name.lastIndexOf('/') + 1) + " is far too big");
+        return b;
+    }
+
     private static Entries inMemory(byte[] jarBytes) throws IOException {
         Map<String, byte[]> files = new HashMap<>();
         try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(jarBytes))) {
@@ -267,8 +314,8 @@ public final class JarReader {
             while ((e = in.getNextEntry()) != null) {
                 String n = e.getName();
                 if (n.equals(NEO_TOML) || n.equals(FORGE_TOML) || n.equals(JARJAR) || n.equals(MANIFEST)
-                        || n.equals(FABRIC_JSON) || n.endsWith(".jar") || SERVICES.contains(n)) {
-                    files.put(n, in.readAllBytes());
+                        || n.equals(FABRIC_JSON) || n.endsWith(".jar") || SERVICES.contains(n) || LANGUAGE_SERVICES.contains(n)) {
+                    files.put(n, bytes(n, in));
                 }
             }
         }

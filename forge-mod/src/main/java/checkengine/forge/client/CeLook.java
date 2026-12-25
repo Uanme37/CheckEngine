@@ -34,7 +34,7 @@ public final class CeLook {
             rows.add(new Btn(checkengine.core.ui.UiText.helpLinkLabel(pack.headlineName(), link),
                     () -> Util.getPlatform().openUri(link), false));
         }
-        rows.add(new Btn("Report to Check Engine", () -> Util.getPlatform().openUri(ISSUES), false));
+        rows.add(new Btn("Report to Check Engine (opens a web page)", () -> Util.getPlatform().openUri(ISSUES), false));
         return rows;
     }
 

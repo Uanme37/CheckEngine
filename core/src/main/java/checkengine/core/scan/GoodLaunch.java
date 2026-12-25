@@ -149,6 +149,15 @@ public final class GoodLaunch {
      * when old versions can't be kept here, or null.
      */
     public static String save(Path gameDir, Path checkEngineFolder, PackSnapshot snapshot) throws IOException {
+        try {
+            return saveNow(gameDir, checkEngineFolder, snapshot);
+        } catch (IOException | RuntimeException e) {
+            failed(checkEngineFolder, e);
+            throw e;
+        }
+    }
+
+    private static String saveNow(Path gameDir, Path checkEngineFolder, PackSnapshot snapshot) throws IOException {
         long title = System.currentTimeMillis();
         Path pending = pending(checkEngineFolder);
         settleLate(gameDir, checkEngineFolder);
@@ -172,6 +181,7 @@ public final class GoodLaunch {
     public static Result settle(Path gameDir, Path checkEngineFolder) {
         boolean movedOn = Files.isRegularFile(pending(checkEngineFolder).resolve(checkengine.core.strip.GoBack.MOVED_ON));
         Result result = settleLaunch(gameDir, checkEngineFolder);
+        if (result == Result.WORKED) forgetTrouble(checkEngineFolder);
         // an old Go back record that no longer fits the modpack is set aside (renamed), so Put it back is not offered
         checkengine.core.strip.GoBack.tidy(gameDir, checkEngineFolder, result == Result.WORKED && movedOn);
         return result;
@@ -186,6 +196,19 @@ public final class GoodLaunch {
         long started = LaunchRecord.thisGame();
         if (started <= 0 || !Files.isRegularFile(snapshot) || PackSnapshot.startedAt(snapshot) >= started) return;
         settle(gameDir, checkEngineFolder);
+    }
+
+    /**
+     * From when a crash report belongs to the launch saved at {@code saved}: that save. A launch that joined a world
+     * without a title screen saves once the player is in, and the world may have crashed just before: from its start.
+     */
+    private static long crashesFrom(Path checkEngineFolder, long saved) {
+        for (LaunchRecord.Launch launch : new LaunchRecord.Launch[] {LaunchRecord.current(checkEngineFolder),
+                LaunchRecord.previous(checkEngineFolder)}) {
+            if (launch == null || launch.started() <= 0 || launch.started() > saved) continue;
+            return LaunchRecord.WORLD.equals(launch.step()) ? launch.started() : saved;
+        }
+        return saved;
     }
 
     private static Result settleLaunch(Path gameDir, Path checkEngineFolder) {
@@ -206,7 +229,14 @@ public final class GoodLaunch {
                 clear(pending);
                 return Result.CHANGED_ON_DISK;
             }
-            boolean crashed = CrashDoctor.crashFiles(gameDir).stream().anyMatch(f -> modified(f) >= saved);
+            // An older Check Engine was put back for a while: it left this save where it was and wrote its own, newer
+            // last start that worked. That one stays (0.31.4).
+            if (saved < PackSnapshot.writtenByOlder(checkEngineFolder)) {
+                clear(pending);
+                return Result.NOTHING;
+            }
+            long from = crashesFrom(checkEngineFolder, saved);
+            boolean crashed = CrashDoctor.crashFiles(gameDir).stream().anyMatch(f -> modified(f) >= from);
             if (crashed) {
                 Files.move(snapshot, checkEngineFolder.resolve(CRASHED), StandardCopyOption.REPLACE_EXISTING);
                 clear(pending);
@@ -235,8 +265,84 @@ public final class GoodLaunch {
             clear(pending);
             return Result.WORKED;
         } catch (IOException | RuntimeException e) {
+            failed(checkEngineFolder, e);
             return Result.NOTHING; // tried again next start
         }
+    }
+
+    /** The code of the warning that "last worked" can't be saved. */
+    public static final String CODE = "last-worked-not-saved";
+
+    /**
+     * How many starts couldn't save "last worked" since it was last saved ("start of the newest|count|file it was stuck on", 0.31.4).
+     * Without it every start failed the same way and nobody knew, while everything since then counted as changed.
+     */
+    static final String TROUBLE = "last-worked-trouble.txt";
+
+    /** Notes that this start couldn't save "last worked": once per start, however often it is tried. */
+    static void failed(Path checkEngineFolder, Exception e) {
+        long launch = LaunchRecord.thisGame();
+        if (launch <= 0) return; // the command line tool, not a start
+        String[] before = trouble0(checkEngineFolder);
+        if (before != null && before[0].equals(Long.toString(launch))) return;
+        String file = "";
+        if (e instanceof java.nio.file.FileSystemException f && f.getFile() != null) {
+            try { // only a file in Check Engine's own folder, and only from there on: never the player's folders
+                Path folder = checkEngineFolder.toAbsolutePath().normalize(), stuck = Path.of(f.getFile()).toAbsolutePath().normalize();
+                if (stuck.startsWith(folder) && !stuck.equals(folder)) {
+                    file = "checkengine/" + folder.relativize(stuck).toString().replace('\\', '/');
+                }
+            } catch (RuntimeException ignored) {
+                // then no file is named
+            }
+        }
+        try {
+            Files.createDirectories(checkEngineFolder);
+            Files.writeString(checkEngineFolder.resolve(TROUBLE), launch + "|" + (before == null ? 1 : Integer.parseInt(before[1]) + 1) + "|" + file);
+        } catch (IOException | RuntimeException ignored) {
+            // nothing can be written here at all: the log has the reason
+        }
+    }
+
+    /** What {@link #TROUBLE} holds, or null when there is none or it can't be read. */
+    private static String[] trouble0(Path checkEngineFolder) {
+        try {
+            String[] p = Files.readString(checkEngineFolder.resolve(TROUBLE)).strip().split("\\|", 3);
+            return p.length == 3 && Integer.parseInt(p[1]) > 0 ? p : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void forgetTrouble(Path checkEngineFolder) {
+        try {
+            Files.deleteIfExists(checkEngineFolder.resolve(TROUBLE)); // our own note
+        } catch (IOException | RuntimeException ignored) {
+            // read again next start
+        }
+    }
+
+    /** The warning that "last worked" couldn't be saved at two starts or more since it was last saved, or null. */
+    public static Finding trouble(Path checkEngineFolder) {
+        String[] t = trouble0(checkEngineFolder);
+        if (t == null || Integer.parseInt(t[1]) < 2) return null;
+        PackSnapshot last = PackSnapshot.load(checkEngineFolder);
+        String detail = checkengine.core.text.Lang.get("lastworked.detail", t[1]) + "\n" + (last == null ? checkengine.core.text.Lang.get("lastworked.none")
+                : checkengine.core.text.Lang.get("lastworked.since", checkengine.core.ui.UiText.date(last.time())))
+                + (t[2].isEmpty() ? "" : "\n" + checkengine.core.text.Lang.get("lastworked.file", t[2]));
+        return new Finding(Finding.Severity.WARNING, CODE, checkengine.core.text.Lang.get("lastworked.title"), detail,
+                checkengine.core.text.Lang.get("lastworked.fix"), java.util.List.of());
+    }
+
+    /** The report with {@link #trouble} in it, after the problems and before the other warnings; the same one when there is none. */
+    public static Report withTrouble(Report report, Path checkEngineFolder) {
+        Finding f = report == null ? null : trouble(checkEngineFolder);
+        if (f == null) return report;
+        java.util.List<Finding> all = new java.util.ArrayList<>(report.findings());
+        int at = 0;
+        while (at < all.size() && all.get(at).severity() == Finding.Severity.ERROR) at++;
+        all.add(at, f);
+        return new Report(report.modsFolder(), report.options(), report.jars(), java.util.List.copyOf(all), report.roots(), report.changes());
     }
 
     /**
@@ -403,8 +509,37 @@ public final class GoodLaunch {
     static void clear(Path pending) throws IOException {
         if (!Files.exists(pending)) return;
         try (Stream<Path> s = Files.walk(pending)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                if (Files.isRegularFile(p) && !p.toFile().canWrite()) deleteReadOnly(p);
+                else Files.deleteIfExists(p);
+            }
         }
+    }
+
+    /**
+     * Windows won't delete a read-only file, and one such file used to keep every later start from counting (0.31.2).
+     * The mark comes off Check Engine's own file first. A kept jar can be a second name for the player's jar in mods/,
+     * and the two share the mark: there it is put back on.
+     */
+    private static void deleteReadOnly(Path p) throws IOException {
+        Path jar = null;
+        for (Path up = p.toAbsolutePath().getParent(); up != null; up = up.getParent()) {
+            if (!up.endsWith("checkengine") || up.getParent() == null) continue;
+            Path its = up.getParent().resolve("mods").resolve(p.getFileName().toString());
+            if (Files.isRegularFile(its) && Files.isSameFile(its, p)) jar = its;
+            break;
+        }
+        p.toFile().setWritable(true);
+        try {
+            Files.deleteIfExists(p);
+        } finally {
+            if (jar != null) jar.toFile().setReadOnly();
+        }
+    }
+
+    /** Whether a game of this modpack is running now (the command line tool asks before it changes anything). */
+    public static boolean gameRunning(Path checkEngineFolder) {
+        return RunningGame.anyThere(checkEngineFolder);
     }
 
     private static long modified(Path p) {

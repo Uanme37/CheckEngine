@@ -113,7 +113,7 @@ public final class DatapackFail {
     public static java.util.Map<String, Off> switchedOff(Path mods, boolean forge) {
         java.util.Map<String, Off> out = new java.util.HashMap<>();
         try (java.util.stream.Stream<Path> s = Files.list(mods)) {
-            for (Path p : s.filter(f -> f.getFileName().toString().endsWith(".jar.disabled")).toList()) {
+            for (Path p : s.filter(f -> checkengine.core.strip.StripMine.nameWhenOn(f.getFileName().toString()) != null).toList()) {
                 try {
                     for (checkengine.core.model.ModInfo i : checkengine.core.scan.JarReader.read(p, forge).mods()) {
                         out.putIfAbsent(i.modId(), new Off(p, i.displayName() == null || i.displayName().isBlank() ? i.modId() : i.displayName()));
@@ -130,7 +130,6 @@ public final class DatapackFail {
 
     /** Switches a jar back on: its own name again, never over another file. */
     public static void switchOn(Path jar) throws java.io.IOException {
-        String n = jar.getFileName().toString();
-        Files.move(jar, jar.resolveSibling(n.substring(0, n.length() - ".disabled".length())));
+        Files.move(jar, jar.resolveSibling(checkengine.core.strip.StripMine.nameWhenOn(jar.getFileName().toString())));
     }
 }

@@ -37,7 +37,7 @@ public final class CrashHelp {
      * from the last launch that worked, saved in {@code checkEngineFolder}.
      */
     public static String message(LastCrash crash, Report report, String player, Path checkEngineFolder) {
-        return checkengine.core.ui.Marks.plain(build(crash, report, player, checkEngineFolder)); // Never a mark: what leaves Check Engine names mods plainly (0.31).
+        return harmless(checkengine.core.ui.Marks.plain(build(crash, report, player, checkEngineFolder))); // Never a mark: what leaves Check Engine names mods plainly (0.31).
     }
 
     private static String build(LastCrash crash, Report report, String player, Path checkEngineFolder) {
@@ -50,14 +50,16 @@ public final class CrashHelp {
         while (changes.size() > MAX_CHANGES) changes.remove(changes.size() - 1);
         int cut = 0;
         Path game = gameDir(crash, checkEngineFolder);
-        String text = build(crash, report, saved, keys, changes, cut, player, game);
+        // names of other players stand in the crash file and the log, not in the few lines that are copied (0.31.1)
+        HelpBundle.Redactor blank = blank(player, game).learnFrom(crash.file());
+        String text = build(crash, report, saved, keys, changes, cut, blank, game);
         // Too long for one message: fewer changes first, then shorter lines, then fewer key lines.
         while (text.length() > MAX_CHARS) {
             if (!changes.isEmpty()) changes.remove(changes.size() - 1);
             else if (cut < 3) cut++;
             else if (keys.size() > 1) keys.remove(keys.size() - 1);
             else return text.substring(0, MAX_CHARS - SIGNATURE.length() - 6) + "...\n" + SIGNATURE;
-            text = build(crash, report, saved, keys, changes, cut, player, game);
+            text = build(crash, report, saved, keys, changes, cut, blank, game);
         }
         return text;
     }
@@ -70,7 +72,12 @@ public final class CrashHelp {
      */
     public static String forScreen(String state, String code, List<String> lines, Report report, String player,
                                    Path checkEngineFolder) {
-        return checkengine.core.ui.Marks.plain(buildForScreen(state, code, lines, report, player, checkEngineFolder)); // Never a mark: what leaves Check Engine names mods plainly (0.31).
+        return harmless(checkengine.core.ui.Marks.plain(buildForScreen(state, code, lines, report, player, checkEngineFolder))); // Never a mark: what leaves Check Engine names mods plainly (0.31).
+    }
+
+    /** Pasted in a chat, a mod's name pings nobody and hides no link behind other words (0.31.4). */
+    private static String harmless(String text) {
+        return text.replace("@everyone", "everyone").replace("@here", "here").replace("](", "] (");
     }
 
     private static String buildForScreen(String state, String code, List<String> lines, Report report, String player,
@@ -83,7 +90,7 @@ public final class CrashHelp {
         String versions = versions(report, saved);
         Path game = checkEngineFolder == null ? null : checkEngineFolder.toAbsolutePath().getParent();
         String end = (versions.isEmpty() ? "" : versions + "\n") + modpackLine(game) + SIGNATURE;
-        String text = blank(sb.toString(), player, game);
+        String text = blank(player, game).apply(sb.toString());
         int room = MAX_CHARS - end.length() - 4;
         return (text.length() > room ? text.substring(0, room) + "...\n" : text) + end;
     }
@@ -104,7 +111,7 @@ public final class CrashHelp {
     }
 
     private static String build(LastCrash crash, Report report, PackSnapshot saved, List<String> keys, List<String> changes, int cut,
-                                String player, Path game) {
+                                HelpBundle.Redactor blank, Path game) {
         int lineMax = cut == 0 ? 100_000 : 160 - cut * 40;
         StringBuilder sb = new StringBuilder();
         // "Name (id)" for the mods the answer names, so a helper can search either one
@@ -126,7 +133,7 @@ public final class CrashHelp {
                 title = title.substring(0, at);
             }
             sb.append(crash.sure() ? "**Cause:** " : "**Cause (" + lead + "):** ").append(title).append('\n');
-            String fix = checkengine.core.ui.CheckPackBat.reword(crash.fixShown(main.fix()));
+            String fix = checkengine.core.ui.CheckPackBat.reword(crash.fixShown(main.fix(), report));
             if (fix != null) sb.append("**Fix:** ").append(shorten(CrashTranslator.withoutSearchHint(fix), lineMax * 2)).append('\n');
         } else {
             sb.append("**Cause:** not sure");
@@ -147,7 +154,7 @@ public final class CrashHelp {
         }
         // Versions go on after the blanking: "Java 21.0.8.1" isn't an IP address
         String versions = versions(report, saved);
-        return blank(sb.toString(), player, game) + (versions.isEmpty() ? "" : versions + "\n") + modpackLine(game) + SIGNATURE;
+        return blank.apply(sb.toString()) + (versions.isEmpty() ? "" : versions + "\n") + modpackLine(game) + SIGNATURE;
     }
 
     /** "Minecraft 1.21.1 | NeoForge 21.1.209 | Java 21.0.8 | 312 mods" */
@@ -171,9 +178,10 @@ public final class CrashHelp {
         return String.join(" | ", parts);
     }
 
-    private static String blank(String text, String player, Path game) {
+    private static HelpBundle.Redactor blank(String player, Path game) {
         // The same blanking as the help file and the log copies: one shared piece of code.
-        return HelpBundle.Redactor.forGame(game, player).apply(text);
+        HelpBundle.Redactor r = HelpBundle.Redactor.forGame(game, player);
+        return game == null ? r : r.learnFrom(game.resolve("logs").resolve("latest.log"));
     }
 
     private static String shorten(String s, int max) {

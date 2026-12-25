@@ -140,10 +140,10 @@ public final class BootCheck {
             });
         }
         // A mod removed since the pack last worked: count what of it the worlds still have, while the game loads.
-        // Not during Misfire: mods are switched off on purpose then.
+        // During a search too: a world opened in a round loses what the switched-off mods have in it (0.31.1).
         if (!on(checkengine.core.scan.Modules.Part.SCRAPYARD)) return; // no warning coming: don't read the worlds
         worlds = result.thenApplyAsync(r -> {
-            if (r == null || checkengine.core.strip.StripMine.running(outputFolder()) != null) {
+            if (r == null) {
                 return java.util.List.<checkengine.core.world.SafeRemove.WorldHit>of();
             }
             try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.background("counting world blocks")) {
@@ -229,6 +229,7 @@ public final class BootCheck {
     }
 
     private static void recordGoodLaunch() {
+        checkengine.core.strip.StripMine.titleSeen(outputFolder());
         recordMemory();
         // The scan is usually done long before the title screen; if not, the rest waits for it off the game's thread
         whenReady(BootCheck::recordGoodLaunch);
@@ -304,6 +305,7 @@ public final class BootCheck {
             java.util.Properties p = new java.util.Properties();
             p.setProperty("used_after_load_mb", Long.toString(used));
             p.setProperty("max_mb", Long.toString(max));
+            p.setProperty("mods", Integer.toString(RamAdvisor.jarCount(FMLPaths.MODSDIR.get())));
             p.setProperty("measured", java.time.LocalDateTime.now().withNano(0).toString());
             if (!RamAdvisor.explicitGcWorks(args)) p.setProperty("explicit_gc", "false");
             Files.createDirectories(outputFolder());
@@ -332,13 +334,14 @@ public final class BootCheck {
     }
 
     /** Writes checkengine/boot-report.txt and logs the problems. */
-    private static Report save(Report report) {
-        if (report == null) return null;
+    private static Report save(Report scanned) {
+        if (scanned == null) return null;
+        Report report = checkengine.core.scan.GoodLaunch.withTrouble(scanned, outputFolder());
         try {
             Files.createDirectories(outputFolder());
             var modules = checkengine.core.scan.Modules.load(FMLPaths.GAMEDIR.get());
             var aside = checkengine.core.scan.StepAside.active(FMLPaths.GAMEDIR.get(), report);
-            Files.writeString(reportFile(), modules.reportBlock(aside) + report.toText(), StandardCharsets.UTF_8);
+            Files.writeString(reportFile(), checkengine.core.intercept.LaunchIntercept.noFolders(FMLPaths.GAMEDIR.get(), modules.reportBlock(aside) + report.toText()), StandardCharsets.UTF_8);
             aside.forEach(a -> CheckEngine.LOGGER.info("Check Engine: stepping aside for {}", a));
             if (!modules.unknownKeys().isEmpty()) {
                 CheckEngine.LOGGER.warn("Check Engine: not understood in config/{}, check the spelling: {}",

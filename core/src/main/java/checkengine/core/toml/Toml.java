@@ -116,6 +116,14 @@ public final class Toml {
         return src.substring(start, pos);
     }
 
+    /** How many lists and tables the reader is inside of; real files stay under 20. */
+    private int depth;
+    private static final int MAX_DEPTH = 200;
+
+    private void deeper() {
+        if (++depth > MAX_DEPTH) throw error("nested far too deep");
+    }
+
     private Object value() {
         char c = peek();
         if (src.startsWith("\"\"\"", pos)) return multiBasicString();
@@ -149,11 +157,13 @@ public final class Toml {
 
     private List<Object> array() {
         expect("[");
+        deeper();
         List<Object> list = new ArrayList<>();
         while (true) {
             skipBlankAndComments();
             if (peek() == ']') {
                 pos++;
+                depth--;
                 return list;
             }
             list.add(value());
@@ -164,11 +174,13 @@ public final class Toml {
 
     private Map<String, Object> inlineTable() {
         expect("{");
+        deeper();
         Map<String, Object> map = new LinkedHashMap<>();
         while (true) {
             skipBlankAndComments();
             if (peek() == '}') {
                 pos++;
+                depth--;
                 return map;
             }
             List<String> path = keyPath();

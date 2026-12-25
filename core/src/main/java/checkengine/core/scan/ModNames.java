@@ -22,6 +22,7 @@ public final class ModNames {
             Map.entry("architectury", "Architectury API"), Map.entry("balm", "Balm"),
             Map.entry("cloth_config", "Cloth Config API"), Map.entry("geckolib", "GeckoLib"),
             Map.entry("curios", "Curios API"), Map.entry("kotlinforforge", "Kotlin for Forge"),
+            Map.entry("kotori_scala", "Scalable Cat's Force"), Map.entry("gml", "GroovyModLoader"), Map.entry("kritter", "Kritter"),
             Map.entry("puzzleslib", "Puzzles Lib"), Map.entry("fabric_api", "Forgified Fabric API"),
             Map.entry("bookshelf", "Bookshelf"), Map.entry("citadel", "Citadel"),
             Map.entry("moonlight", "Moonlight Lib"), Map.entry("terrablender", "TerraBlender"),

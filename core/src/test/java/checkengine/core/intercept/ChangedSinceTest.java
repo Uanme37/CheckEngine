@@ -94,6 +94,24 @@ class ChangedSinceTest {
         assertEquals(List.of("REMOVED demofarm", "UPDATED demolib"), lines(LaunchIntercept.changedSince(lastGood, now, mods)));
     }
 
+    /** The loader lists a mod packed inside another jar too: it came with that jar and was there when it worked (0.31.4). */
+    @Test
+    void aModPackedInsideAnotherJarIsNotNew() throws IOException {
+        TestJars inner = TestJars.jar().with("META-INF/mods.toml", TestJars.modsToml("demodeep", "3.0", null));
+        TestJars middle = TestJars.jar().with("META-INF/mods.toml", TestJars.modsToml("demopacked", "2.0", null))
+                .nest("META-INF/jarjar/demodeep-3.0.jar", inner);
+        TestJars.jar().with("META-INF/mods.toml", TestJars.modsToml("demobig", "1.0", null))
+                .nest("META-INF/jarjar/demopacked-2.0.jar", middle).writeTo(mods, "demobig-1.0.jar");
+        lastGood = StripMine.scanNow(mods, null);
+        TestJars.jar().with("META-INF/mods.toml", TestJars.modsToml("demodungeons", "3.8.0", null))
+                .writeTo(mods, "demodungeons-3.8.0.jar");
+        PackSnapshot now = loaderList(Map.of("demobig", new PackSnapshot.Entry("Demobig", "1.0", "demobig-1.0.jar"),
+                "demopacked", new PackSnapshot.Entry("Demopacked", "2.0", "demopacked-2.0.jar"),
+                "demodeep", new PackSnapshot.Entry("Demodeep", "3.0", "demodeep-3.0.jar"),
+                "demodungeons", new PackSnapshot.Entry("Demodungeons", "3.8.0", "demodungeons-3.8.0.jar")));
+        assertEquals(List.of("ADDED demodungeons"), lines(LaunchIntercept.changedSince(lastGood, now, mods)));
+    }
+
     @Test
     void aModTheLoaderHasFromOutsideTheModsFolderIsListedToo() {
         PackSnapshot now = loaderList(Map.of("demoextra", new PackSnapshot.Entry("Demo Extra", "1.0", "demoextra-1.0.jar")));

@@ -40,7 +40,9 @@ public final class HiddenFixes {
         // a sentence saved by an earlier game may still name Check Pack.bat: drop it here too when the modpack has none
         text = CheckPackBat.reword(text);
         if (text == null || Launcher.jarsAllowed()) return text;
-        for (String[] p : pairs()) text = text.replace(p[0], p[1]);
+        // the Store's Minecraft Launcher has no switch for a mod: there it is done in the mods folder (0.31.4)
+        boolean noSwitch = Launcher.current() == Launcher.MINECRAFT_STORE;
+        for (String[] p : pairs()) text = text.replace(p[0], noSwitch ? p[1].replace("in the launcher", "in the mods folder (add .disabled to the file's name)") : p[1]);
         return text;
     }
 

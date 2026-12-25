@@ -90,12 +90,16 @@ final class PageCard {
                 Line l = s.lines().get(i);
                 List<Line> rest = s.lines().subList(i + 1, s.lines().size());
                 if (l.style() == Page.Style.ANSWER) {
+                    if (l.text().equals(l.name())) { // no word for how sure (0.31.4)
+                        body.add(withLines(new Card.Lamp(Card.LampKind.CRASHED, l.name(), Kit.TEXT), rest));
+                        break;
+                    }
                     // the same line as Crash Help: how sure in its colour, then the mod; the lines under it are its own
                     String word = l.name() == null ? l.text() : l.text().substring(0, l.text().length() - l.name().length() - 2);
                     body.add(withLines((Card.Lamp) Answer.lamp(l.confidence(), word, l.name()), rest));
                     break;
                 }
-                int c = l.style() == Page.Style.DIM ? Kit.MUTED : Kit.TEXT;
+                int c = l.style() == Page.Style.DIM ? Kit.MUTED : l.style() == Page.Style.RED ? Kit.RED : Kit.TEXT;
                 // the first line of the first panel is the answer: it gets the page's lamp, and the rest of the panel
                 // lines up with its words
                 if (first && i == 0 && page.tone() != Tone.BLUE && page.tone() != Tone.GREY) {

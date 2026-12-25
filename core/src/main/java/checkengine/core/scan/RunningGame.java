@@ -68,6 +68,23 @@ final class RunningGame {
         return null;
     }
 
+    /** Whether any game holds one of the files. False when that can't be told. */
+    static boolean anyThere(Path checkEngineFolder) {
+        for (int n = 1; n <= FILES; n++) {
+            Path file = file(checkEngineFolder, n);
+            if (!Files.isRegularFile(file)) continue;
+            try (FileChannel c = FileChannel.open(file, StandardOpenOption.WRITE);
+                 FileLock lock = c.tryLock(LOCKED_BYTE, 1, false)) {
+                if (lock == null) return true;
+            } catch (OverlappingFileLockException e) {
+                return true;
+            } catch (IOException | RuntimeException e) {
+                // can't be read: not known
+            }
+        }
+        return false;
+    }
+
     /** Whether the game that began at {@code started} is still there. False when that isn't known. */
     static boolean stillThere(Path checkEngineFolder, long started) {
         String mine = System.getProperty(PROPERTY);

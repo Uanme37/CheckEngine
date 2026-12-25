@@ -89,6 +89,27 @@ class StartLogTest {
         assertEquals(List.of(Lamp.CRASHED, Lamp.WORKED), StartLog.lamps(ce, history, 2));
     }
 
+    /** Small modpacks start twice within one minute of the clock: the red lamp still belongs to the one that crashed. */
+    @Test
+    void twoStartsInOneMinuteKeepTheirOwnLamps() throws Exception {
+        PackSnapshot mods = new PackSnapshot("2026-12-25T17:06", null, null, new java.util.TreeMap<>());
+        long[] at = {T0 + 5_000, T0 + 35_000, T0 + 70_000, T0 + 100_000};
+        for (int i = 0; i < at.length; i++) {
+            LaunchRecord.begin(ce, at[i]);
+            StartLog.settle(game, ce);
+            LaunchRecord.reached(ce, LaunchRecord.TITLE);
+            LaunchHistory.record(ce, mods, 15_000, StartLog.when(new StartLog.Entry(at[i] + 15_000, End.WORKED)));
+            Files.writeString(ce.resolve(GoodLaunch.SESSION_END), Long.toString(at[i] + 25_000));
+            if (i != 1) continue;
+            Path f = Files.createDirectories(game.resolve("crash-reports")).resolve("crash-1-client.txt");
+            Files.writeString(f, "---- Minecraft Crash Report ----\n");
+            Files.setLastModifiedTime(f, FileTime.fromMillis(at[i] + 24_000));
+        }
+        List<StartLog.Box> boxes = StartLog.boxes(ce, LaunchHistory.load(ce), 10);
+        assertEquals(List.of(Lamp.WORKED, Lamp.CRASHED, Lamp.WORKED, Lamp.WORKED), boxes.stream().map(StartLog.Box::lamp).toList());
+        assertTrue(StartLog.crashedLine(boxes, at[1]).startsWith("Started fine now. Crashed once on"));
+    }
+
     @Test
     void withoutALogTheLampsAreTheHistoryAsBefore() {
         List<LaunchHistory.Launch> history = new ArrayList<>();

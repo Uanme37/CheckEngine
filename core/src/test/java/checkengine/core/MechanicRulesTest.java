@@ -164,8 +164,10 @@ class MechanicRulesTest {
         for (String code : List.of("mod-crashed", "knock-on-crash", "mixin-conflict", "timing-crash", "ticking-crash",
                 "loading-issue", "client-only-on-server")) {
             Finding f = new Finding(Finding.Severity.ERROR, code, "Demo answer", null, "Demo fix", List.of());
-            assertEquals(Confidence.LIKELY, new Explanation(null, null, List.of(f)).confidence(), code);
-            assertEquals(Confidence.LIKELY, new Explanation(null, null, List.of(f), Confidence.SURE, List.of())
+            // these two were right about as often as wrong when measured (0.31.3)
+            Confidence best = code.equals("knock-on-crash") || code.equals("client-only-on-server") ? Confidence.MAYBE : Confidence.LIKELY;
+            assertEquals(best, new Explanation(null, null, List.of(f)).confidence(), code);
+            assertEquals(best, new Explanation(null, null, List.of(f), Confidence.SURE, List.of())
                     .confidence(), code);
             assertEquals(Confidence.MAYBE, new Explanation(null, null, List.of(f), Confidence.MAYBE, List.of())
                     .confidence(), code);
@@ -346,11 +348,11 @@ class MechanicRulesTest {
     }
 
     @Test
-    void aMissingClientClassInAPlainCrashIsALikelyClientOnlyMod() {
+    void aMissingClientClassInAPlainCrashIsMaybeAClientOnlyMod() {
         Explanation e = explain(PLAIN.replace("java.lang.NullPointerException: Cannot invoke \"Object.toString()\" "
                 + "because \"x\" is null", "java.lang.NoClassDefFoundError: net/minecraft/client/gui/screens/Screen"));
         assertEquals("client-only-on-server", e.findings().get(0).code());
-        assertEquals(Confidence.LIKELY, e.confidence());
+        assertEquals(Confidence.MAYBE, e.confidence());
         assertEquals("demomachines", e.suspects().get(0).id());
     }
 

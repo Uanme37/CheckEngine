@@ -70,7 +70,7 @@ public final class UndoNewMods {
             return List.of();
         }
         String jars = p.getProperty("jars", "").strip();
-        return jars.isEmpty() ? List.of() : Arrays.asList(jars.split("\\|"));
+        return jars.isEmpty() ? List.of() : Arrays.stream(jars.split("\\|")).filter(StripMine::jarName).toList();
     }
 
     /** Switches them back on. Returns the jars put back; a jar the player removed meanwhile is just skipped. */
@@ -79,10 +79,7 @@ public final class UndoNewMods {
         List<String> back = new ArrayList<>();
         StripMine.removePending(modsFolder, switchedOff(checkEngineFolder));
         for (String f : switchedOff(checkEngineFolder)) {
-            Path off = modsFolder.resolve(f + StripMine.DISABLED);
-            if (!Files.isRegularFile(off) || Files.exists(modsFolder.resolve(f))) continue;
-            StripMine.rename(off, modsFolder.resolve(f));
-            back.add(f);
+            if (StripMine.switchOn(modsFolder, f)) back.add(f);
         }
         Files.deleteIfExists(checkEngineFolder.resolve(FILE)); // our own record, not a player file
         return back;

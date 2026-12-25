@@ -45,9 +45,14 @@ public final class RamAdvisor {
      * @param allocatedFrom where that number came from, for the report
      * @param measuredMb  memory really used after loading on the last launch, or 0
      * @param systemMb    the PC's total RAM, or 0 if unknown
+     * @param launcher    the launcher the folder belongs to (Prism's also with a CurseForge file left in it), or null
      */
     public record Facts(int modCount, List<String> heavy, long allocatedMb, String allocatedFrom, long measuredMb,
-                        long systemMb) {}
+                        long systemMb, Launcher launcher) {
+        public Facts(int modCount, List<String> heavy, long allocatedMb, String allocatedFrom, long measuredMb, long systemMb) {
+            this(modCount, heavy, allocatedMb, allocatedFrom, measuredMb, systemMb, null);
+        }
+    }
 
     /** Whether System.gc() really cleans up before a memory reading: some launch flags (Aikar's) switch that off. */
     public static boolean explicitGcWorks(List<String> jvmArgs) {
@@ -76,11 +81,25 @@ public final class RamAdvisor {
         return advise(f, false);
     }
 
+    private static final String PRISM_STEP = "In your launcher: right-click the instance > Edit > Settings > Memory.";
+
+    /**
+     * Where the memory setting is. A launcher's own steps only when it is that launcher: every other one, and an
+     * unknown one, gets the plain line, never CurseForge's steps (0.31.4).
+     */
+    private static String steps(Facts f, boolean allModpacks) {
+        Launcher l = f.launcher() == null || f.launcher() == Launcher.UNKNOWN ? Launcher.current() : f.launcher();
+        if (l == Launcher.PRISM || l == Launcher.MULTIMC) return PRISM_STEP;
+        if (l != Launcher.CURSEFORGE) return checkengine.core.text.Lang.get("window.steps.other.memory");
+        return "In CurseForge: right-click the modpack > Profile Options > Allocated Memory"
+                + (allModpacks ? " (or Settings > Minecraft for all modpacks)." : ".");
+    }
+
     /** @param server true for a dedicated server folder, where memory is set in its start script, not CurseForge */
     public static List<Finding> advise(Facts f, boolean server) {
         String where = server
                 ? "On the server: set -Xmx in user_jvm_args.txt (or your host's memory setting)."
-                : "In CurseForge: right-click the modpack > Profile Options > Allocated Memory.";
+                : steps(f, false);
         List<Finding> out = new ArrayList<>();
         long rec = recommendedMb(f);
         String basis = f.measuredMb() > 0
@@ -101,8 +120,7 @@ public final class RamAdvisor {
             out.add(new Finding(Severity.WARNING, CODE, "Memory: too little (" + gb(f.allocatedMb()) + ", needs about "
                     + gb(rec) + ")", basis + "\n" + has + " Too little memory means stutters, freezes and "
                     + "\"OutOfMemoryError\" crashes.",
-                    "Raise it to " + gb(rec) + ". " + (server ? where : "In CurseForge: right-click the modpack > Profile "
-                            + "Options > Allocated Memory (or Settings > Minecraft for all modpacks)."), List.<String>of())
+                    "Raise it to " + gb(rec) + ". " + (server ? where : steps(f, true)), List.<String>of())
                     .kind("too-little").shortBy(rec - f.allocatedMb()));
         } else if (f.systemMb() > 0 && f.allocatedMb() > f.systemMb() * 3 / 4) {
             out.add(new Finding(Severity.WARNING, CODE, "Memory: leaves too little for Windows",
@@ -121,15 +139,51 @@ public final class RamAdvisor {
         return out;
     }
 
+    /**
+     * What the mod wrote after the last start that got through loading.
+     *
+     * @param at   when, in milliseconds; 0 when unknown
+     * @param mods the jars in the mods folder then; 0 when unknown (written before 0.31.3)
+     */
+    public record Reading(long maxMb, long at, int mods) {
+        /** Whether it was taken with a clearly different number of mods. */
+        public boolean otherModpack(int modsNow) {
+            return mods > 0 && Math.abs(mods - modsNow) > Math.max(10, mods / 5);
+        }
+    }
+
+    /** The last reading, or null when there is none. */
+    public static Reading reading(Path root) {
+        Path file = root.resolve("checkengine").resolve(MEASURED_FILE);
+        if (!Files.isRegularFile(file)) return null;
+        Properties p = new Properties();
+        try (var in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            p.load(in);
+            String at = p.getProperty("measured");
+            return new Reading(Long.parseLong(p.getProperty("max_mb", "0")), at == null ? 0 : java.time.LocalDateTime.parse(at)
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), Integer.parseInt(p.getProperty("mods", "0")));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** The jars in a mods folder; 0 when it can't be read. */
+    public static int jarCount(Path modsFolder) {
+        try (Stream<Path> s = Files.list(modsFolder)) {
+            return (int) s.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")).count();
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
     /** Collects the facts for a pack folder from files on disk. */
     public static Facts facts(Path root, Path modsFolder) {
-        int mods = 0;
+        int mods = jarCount(modsFolder);
         List<String> heavy = new ArrayList<>();
         try (Stream<Path> s = Files.list(modsFolder)) {
             for (Path p : s.toList()) {
                 String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
                 if (!n.endsWith(".jar")) continue;
-                mods++;
                 for (String id : HEAVY.keySet()) {
                     // "iris-neoforge-..." yes, "irissearch-..." no; "DistantHorizons-..." yes.
                     if (n.startsWith(id + "-") || n.startsWith(id + "_")) {
@@ -155,11 +209,15 @@ public final class RamAdvisor {
                         : Long.parseLong(p.getProperty("used_after_load_mb", "0"));
                 allocated = Long.parseLong(p.getProperty("max_mb", "0"));
                 if (allocated > 0) from = "measured on the last launch";
+                // a reading of a much bigger or smaller modpack says nothing about this one (0.31.3)
+                Reading r = reading(root);
+                if (r != null && r.otherModpack(mods)) measured = 0;
             } catch (IOException | NumberFormatException ignored) {
                 // ignore a broken file
             }
         }
-        long override = curseForgeOverride(root);
+        // CurseForge's file in a Prism instance is a leftover: the game never ran on its number (0.31.3)
+        long override = Launcher.prismLike(root) ? 0 : curseForgeOverride(root);
         if (override > 0) {
             allocated = override;
             from = "this modpack's CurseForge setting";
@@ -170,7 +228,8 @@ public final class RamAdvisor {
                 from = "from its last crash report";
             }
         }
-        return new Facts(mods, List.copyOf(heavy), allocated, from, measured, systemMb());
+        return new Facts(mods, List.copyOf(heavy), allocated, from, measured, systemMb(),
+                Launcher.prismLike(root) ? Launcher.PRISM : Launcher.detect(root).launcher());
     }
 
     /** CurseForge's per-pack memory setting, when the player changed it for this pack. */

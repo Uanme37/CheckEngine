@@ -117,4 +117,15 @@ class ChangesTest {
         String summary = new Changes("2026-10-19T17:00", list).summary();
         assertEquals("Configs: config/fancymenu (18 files: 18 added), config/ftbquests/quests/chapters/space.snbt (changed), config/jei/options.ini (changed)", summary);
     }
+
+    /** The report file and Check Pack.bat's window use the player's word too; the journal keeps "Configs:" (0.31.4). */
+    @Test
+    void theReportSaysModSettings() {
+        Changes c = new Changes("2026-10-08T12:30", java.util.List.of(new Changes.Change(Changes.Type.CONFIG, "config/a.toml", "config/a.toml", null, "changed", null)));
+        String text = new Report(Path.of("mods"), new ScanOptions(Side.CLIENT, "1.21.1", "21.1.1", Set.of()),
+                java.util.List.of(), java.util.List.of(), java.util.List.of(), c).toText();
+        assertTrue(text.contains("Mod settings: config/a.toml"), text);
+        assertTrue(!text.contains("Configs:"), text);
+        assertTrue(c.summary().startsWith("Configs:"), c.summary());
+    }
 }

@@ -76,8 +76,16 @@ public class EarlyCheck implements IDependencyLocator {
             checkengine.core.text.Lang.use(checkengine.core.text.Lang.languageFromOptions(FMLPaths.GAMEDIR.get()));
             Path report = folder.resolve(REPORT_FILE);
             try (checkengine.core.scan.CostClock cost = checkengine.core.scan.CostClock.holding("early check")) {
-                rules = DependencyRules.check(mods);
+                rules = DependencyRules.check(mods, () -> {
+                    Report scan = waitForScan();
+                    return scan == null ? null : scan.jars();
+                });
                 repeat = LaunchIntercept.repeatCrash(FMLPaths.GAMEDIR.get(), folder, snapshot(mods));
+            }
+            // a search whose last round crashed before the title screen: go on or stop, before the loader has its say (0.31.4)
+            if (repeat != null && repeat.level() == LaunchIntercept.Level.ROUND) {
+                intercept(repeat, folder);
+                repeat = null;
             }
             if (rules.isEmpty()) {
                 // only what was checked (0.27): the loader's own requirement rules, not the mods' code
@@ -133,7 +141,7 @@ public class EarlyCheck implements IDependencyLocator {
     }
 
     private static void intercept(LaunchIntercept.Message message, Path folder) {
-        if (message == null || FMLLoader.getCurrent().getDist() != Dist.CLIENT || !LaunchIntercept.enabled(folder)) return;
+        if (message == null || FMLLoader.getCurrent().getDist() != Dist.CLIENT || !LaunchIntercept.enabled(folder, message)) return;
         if (!LaunchIntercept.shows(message, FMLPaths.GAMEDIR.get())) return;
         LOGGER.warn("Check Engine: {}", message.toText().replace('\n', ' '));
         LaunchIntercept.Choice choice = LaunchIntercept.ask(message, FMLPaths.GAMEDIR.get());
@@ -198,7 +206,8 @@ public class EarlyCheck implements IDependencyLocator {
             lines.add("FIX: " + f.fix());
         }
         Files.createDirectories(report.getParent());
-        Files.write(report, lines, StandardCharsets.UTF_8);
+        Files.writeString(report, LaunchIntercept.noFolders(report.toAbsolutePath().getParent().getParent(),
+                String.join("\n", lines) + "\n"), StandardCharsets.UTF_8);
     }
 
     /** The same scan the in-game popup and Check Pack.bat use, started now so it's ready by the title screen. */

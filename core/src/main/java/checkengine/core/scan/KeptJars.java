@@ -59,8 +59,23 @@ public final class KeptJars {
         for (Path jar : jars) {
             String name = jar.getFileName().toString();
             Path link = mods.resolve(name);
+            Path oldLink = checkEngineFolder.resolve(FOLDER).resolve("mods").resolve(name);
+            Kept old = before.get(name);
             try {
-                Files.createLink(link, jar);
+                if (jar.toFile().canWrite()) {
+                    Files.createLink(link, jar);
+                } else {
+                    // A read-only jar (0.31.2): a second name for it would be read-only too, and Windows then never
+                    // lets it go. So a copy without the mark; the copy from last time when nothing changed.
+                    if (old != null && old.size() == Files.size(jar) && old.modified() == Files.getLastModifiedTime(jar).toMillis()
+                            && Files.isRegularFile(oldLink) && !Files.isSameFile(oldLink, jar)) {
+                        Files.createLink(link, oldLink);
+                        now.put(name, old);
+                        continue;
+                    }
+                    Files.copy(jar, link, StandardCopyOption.COPY_ATTRIBUTES);
+                    link.toFile().setWritable(true);
+                }
             } catch (UnsupportedOperationException e) {
                 note = "Can't keep old versions here: this drive doesn't support it.";
                 break;
@@ -71,8 +86,6 @@ public final class KeptJars {
             }
             long size = Files.size(jar);
             long modified = Files.getLastModifiedTime(jar).toMillis();
-            Kept old = before.get(name);
-            Path oldLink = checkEngineFolder.resolve(FOLDER).resolve("mods").resolve(name);
             // Same file as last time and untouched: no need to read it again (big packs have gigabytes of jars)
             String sha = old != null && old.size() == size && old.modified() == modified && Files.exists(oldLink)
                     && Files.isSameFile(oldLink, jar) ? old.sha1() : sha1(jar);
@@ -134,7 +147,7 @@ public final class KeptJars {
 
     /** Whether {@code kept} is the same file as the jar of that name in mods/, on or switched off. */
     private static boolean alsoIn(Path kept, Path modsFolder, String name) {
-        for (Path p : new Path[] {modsFolder.resolve(name), modsFolder.resolve(name + ".disabled")}) {
+        for (Path p : new Path[] {modsFolder.resolve(name), checkengine.core.strip.StripMine.offFile(modsFolder, name)}) {
             try {
                 if (Files.exists(p) && Files.isSameFile(p, kept)) return true;
             } catch (IOException ignored) {
@@ -212,8 +225,8 @@ public final class KeptJars {
         Path from = pending.resolve(FOLDER);
         if (!Files.isRegularFile(from.resolve(INDEX))) return;
         Path to = checkEngineFolder.resolve(FOLDER);
-        // One step: the old kept jars go aside, the new ones move in, and only then the old ones go. A start cut
-        // short in between still has one complete set (the aside one is used again next time).
+        // The old kept jars go aside, the new ones move in, and only then the old ones go. A start cut short between
+        // the two moves has no kept jars until the next start that worked; the pending set is then moved in.
         Path aside = checkEngineFolder.resolve(FOLDER + "-old");
         GoodLaunch.clear(aside);
         if (Files.exists(to)) Files.move(to, aside, StandardCopyOption.ATOMIC_MOVE);

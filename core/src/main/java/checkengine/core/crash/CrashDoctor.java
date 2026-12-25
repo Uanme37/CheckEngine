@@ -183,7 +183,23 @@ public final class CrashDoctor {
 
         /** The fix as shown for this crash: "turn it off" for a mod that was just added, else the answer's own. */
         public String fixShown(String fix) {
-            return headlineJustAdded() ? CrashTranslator.forJustAdded(fix) : fix;
+            return fixShown(fix, null);
+        }
+
+        /**
+         * The same with the scan at hand (0.31.3): advice to remove a mod also says what goes with it, its blocks in a
+         * world and the mods that need it, and a mod packed inside another jar is named by that jar.
+         */
+        public String fixShown(String fix, Report report) {
+            if (fix == null) return null;
+            String shown = fix;
+            if (headlineJustAdded()) {
+                long others = changes.changes().stream().filter(c -> c.type() == Changes.Type.ADDED && !c.id().equals(headline())).count();
+                shown = CrashTranslator.forJustAdded(fix).replace(CrashTranslator.NEW_SINCE, CrashTranslator.NEW_SINCE + " ("
+                        + checkengine.core.ui.UiText.date(changes.since()) + ")"
+                        + (others == 0 ? "" : ", with " + others + (others == 1 ? " other" : " others")));
+            }
+            return shown + RemoveAdvice.lines(shown, headline(), report, !shown.equals(fix));
         }
 
         /**
@@ -216,7 +232,7 @@ public final class CrashDoctor {
             List<String> ids = new java.util.ArrayList<>(blamed());
             if (headline() != null) ids.add(headline());
             try {
-                return CrashLines.namesInReport(Files.readString(file, StandardCharsets.UTF_8), ids);
+                return CrashLines.namesInReport(read(file), ids);
             } catch (IOException | RuntimeException e) {
                 return java.util.Map.of();
             }
@@ -272,7 +288,8 @@ public final class CrashDoctor {
         public Path save(Path checkEngineFolder) throws IOException {
             Files.createDirectories(checkEngineFolder);
             Path out = checkEngineFolder.resolve(REPORT_FILE);
-            Files.writeString(out, toText(), StandardCharsets.UTF_8);
+            Files.writeString(out, checkengine.core.scan.HelpBundle.Redactor.forGame(checkEngineFolder.toAbsolutePath().getParent(), null)
+                    .paths(toText()), StandardCharsets.UTF_8);
             return out;
         }
 
@@ -285,7 +302,7 @@ public final class CrashDoctor {
             sb.append("Crash report: ").append(file).append("\n\n");
             if (changes != null && !changes.isEmpty()) {
                 sb.append("Changed since the modpack last worked (").append(changes.when()).append("):\n  ")
-                        .append(changes.summary().replace("\n", "\n  ")).append("\n\n");
+                        .append(changes.onScreen().replace("\n", "\n  ")).append("\n\n");
             }
             sb.append(explained.toText());
             return sb.toString();
@@ -392,6 +409,12 @@ public final class CrashDoctor {
         return newest != null && modified(newest) > good;
     }
 
+    /** When the newest crash report was written, or now when there is none. */
+    public static long latestCrashTime(Path gameDir) {
+        Path newest = newestCrashFile(gameDir);
+        return newest == null ? System.currentTimeMillis() : modified(newest);
+    }
+
     /**
      * The one "latest crash" of the modpack: the newest crash file on disk. The header of MODPACK HEALTH, its Last crash
      * tab and the title screen button all go by it (2026-12-01), so a crash another crash mod caught while the game
@@ -454,19 +477,32 @@ public final class CrashDoctor {
         }
     }
 
+    /**
+     * A crash file's text. Java writes its own crash logs in the system's encoding, so one letter outside English in a
+     * folder name is no valid UTF-8: such a letter reads wrong, the rest still counts (0.31.3).
+     */
+    public static String read(Path file) throws IOException {
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+    }
+
+    private static final java.util.regex.Pattern REPORT_TIME = java.util.regex.Pattern.compile(
+            "(?m)^Time: (\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}):\\d{2}");
+
     private static LastCrash explain(Path gameDir, Path newest) {
         String text;
         try {
-            text = Files.readString(newest, StandardCharsets.UTF_8);
+            text = read(newest);
         } catch (IOException e) {
             return null;
         }
         // The game log of the same session can name the mod that failed first (the report blames a knock-on).
-        CrashTranslator.Explanation explained = CrashTranslator.withLog(CrashTranslator.translate(text),
-                GameLog.forCrash(gameDir, newest));
+        CrashTranslator.Explanation explained = NativeCrash.inModpack(CrashTranslator.withLog(CrashTranslator.translate(text),
+                GameLog.forCrash(gameDir, newest)), gameDir.resolve("mods"));
         if (explained.findings().isEmpty()) return null;
-        String when = LocalDateTime.ofInstant(Instant.ofEpochMilli(modified(newest)), ZoneId.systemDefault())
-                .withSecond(0).withNano(0).toString().replace('T', ' ');
+        // the report's own time: a report copied in from elsewhere has today's file date (0.31.3)
+        java.util.regex.Matcher time = REPORT_TIME.matcher(text);
+        String when = time.find() ? time.group(1) : LocalDateTime.ofInstant(Instant.ofEpochMilli(modified(newest)),
+                ZoneId.systemDefault()).withSecond(0).withNano(0).toString().replace('T', ' ');
         // The first suspect when a rule named one (it skips libraries and reads every frame style), else the stack.
         String culprit = explained.suspects().isEmpty() ? CrashLines.culprit(text) : explained.suspects().get(0).id();
         List<CrashLines.KeyLine> keys = CrashLines.pick(text);
@@ -500,7 +536,7 @@ public final class CrashDoctor {
             throws IOException {
         String log = GameLog.forCrash(gameDir, crash.file());
         if (log == null) return null;
-        log = shareable(gameDir, log, player);
+        log = shareable(gameDir, log, player, crash.file());
         Files.createDirectories(checkEngineFolder);
         return Files.writeString(checkEngineFolder.resolve(LOG_FILE), log, StandardCharsets.UTF_8);
     }
@@ -510,8 +546,8 @@ public final class CrashDoctor {
      * logins, addresses, the modpack's folder name), with "Modpack: name version" as its first line when the modpack
      * has an info file of its own.
      */
-    static String shareable(Path gameDir, String text, String player) {
-        String blanked = checkengine.core.scan.HelpBundle.Redactor.forGame(gameDir, player).apply(text);
+    static String shareable(Path gameDir, String text, String player, Path... names) {
+        String blanked = checkengine.core.scan.HelpBundle.Redactor.forGame(gameDir, player).learnFrom(names).apply(text);
         String modpack = checkengine.core.scan.ModpackId.line(gameDir);
         return modpack == null ? blanked : modpack + "\n\n" + blanked;
     }
@@ -525,7 +561,8 @@ public final class CrashDoctor {
      */
     public static Path saveReportCopy(LastCrash crash, Path checkEngineFolder, String player) throws IOException {
         String text = new String(Files.readAllBytes(crash.file()), StandardCharsets.UTF_8); // lenient: reports can hold odd bytes
-        text = shareable(checkEngineFolder.toAbsolutePath().getParent(), text, player);
+        Path gameDir = checkEngineFolder.toAbsolutePath().getParent();
+        text = shareable(gameDir, text, player, gameDir.resolve("logs").resolve("latest.log"));
         Files.createDirectories(checkEngineFolder);
         return Files.writeString(checkEngineFolder.resolve(REPORT_COPY_FILE), text, StandardCharsets.UTF_8);
     }
@@ -552,7 +589,7 @@ public final class CrashDoctor {
         return out;
     }
 
-    private static long modified(Path p) {
+    public static long modified(Path p) {
         try {
             return Files.getLastModifiedTime(p).toMillis();
         } catch (IOException e) {

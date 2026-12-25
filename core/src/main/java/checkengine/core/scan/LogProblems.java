@@ -73,16 +73,16 @@ public final class LogProblems {
         public String toText() {
             StringBuilder sb = new StringBuilder();
             if (!broken.isEmpty()) {
-                sb.append("Config files the game couldn't read (it used defaults):\n");
+                sb.append("Mod settings files the game couldn't read (it used defaults):\n");
                 broken.forEach(b -> sb.append("  ").append(b).append('\n'));
             }
             if (!resets.isEmpty()) {
-                sb.append("Config values the game threw away (a typo or a value it doesn't allow), now back to "
+                sb.append("Mod settings the game threw away (a typo or a value it doesn't allow), now back to "
                         + "default:\n");
                 resets.stream().limit(20).forEach(r -> sb.append("  ").append(r.file()).append(": ").append(r.key())
                         .append(" was ").append(r.was()).append(", now ").append(r.reset()).append('\n'));
                 if (resets.size() > 20) sb.append("  ...and ").append(resets.size() - 20).append(" more\n");
-                sb.append("  Set them again with a value the mod allows (the config file's comments say which).\n");
+                sb.append("  Set them again with a value the mod allows (the comments in the file say which).\n");
             }
             if (!missingAssets.isEmpty()) {
                 sb.append("Missing textures and models (purple-black blocks, invisible items), by mod:\n");
@@ -124,7 +124,7 @@ public final class LogProblems {
         for (String log : logs) {
             Matcher n = LogSpam.MOD_LIST.matcher(log);
             while (n.find()) names.putIfAbsent(n.group(2), n.group(1).strip());
-            String file = "a config file";
+            String file = "a mod settings file";
             for (String line : log.split("\r?\n")) {
                 Matcher m;
                 if ((m = CONFIG_FILE.matcher(line)).find()) {

@@ -549,7 +549,7 @@ class CrashTranslatorTest {
         Finding stack = first(serverClientClassCrash(
                 "\tat TRANSFORMER/demomachines@1.0/com.demo.machines.CrusherScreen.open(CrusherScreen.java:12) ~[demomachines-1.0.jar%23200!/:?] {}\n"));
         assertEquals(Finding.CLIENT_ONLY_ON_SERVER, stack.code());
-        assertEquals("Client-only mod on the server, likely: demomachines", stack.title());
+        assertEquals("Client-only mod on the server, maybe: demomachines", stack.title());
         assertTrue(stack.fix().startsWith("Remove demomachines from the server (players keep it)."), stack.fix());
 
         Finding loading = first(loadingIssue("Demo Machines (demomachines) encountered an error during the "

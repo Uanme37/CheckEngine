@@ -92,6 +92,10 @@ public final class CrashTranslator {
                     && AT_MOST_LIKELY.contains(findings.get(0).code())) {
                 confidence = Confidence.LIKELY;
             }
+            if (confidence == Confidence.LIKELY && findings != null && !findings.isEmpty()
+                    && AT_MOST_MAYBE.contains(findings.get(0).code())) {
+                confidence = Confidence.MAYBE;
+            }
             suspects = suspects == null ? List.of() : List.copyOf(suspects);
         }
 
@@ -150,7 +154,9 @@ public final class CrashTranslator {
      * 10 of their Sure answers named the right cause.
      */
     static final java.util.Set<String> AT_MOST_LIKELY = java.util.Set.of("mod-crashed", "knock-on-crash",
-            "mixin-conflict", "timing-crash", "ticking-crash", "loading-issue", "client-only-on-server");
+            "mixin-conflict", "timing-crash", "ticking-crash", "loading-issue", "client-only-on-server", "memory-limit");
+    /** ...and never more than Maybe (0.31.3): right about as often as wrong when measured (6 of 14, 5 of 10). */
+    static final java.util.Set<String> AT_MOST_MAYBE = java.util.Set.of("knock-on-crash", "client-only-on-server");
 
     public enum Confidence {
         SURE("Sure"), LIKELY("Likely"), MAYBE("Maybe"), NOT_SURE("Not sure");
@@ -192,8 +198,6 @@ public final class CrashTranslator {
     /** "Caught exception during event FMLCommonSetupEvent dispatch for modid create" */
     private static final Pattern LOG_EVENT = Pattern.compile(
             "Caught exception during event (?:\\S+\\.)?(\\S+?) dispatch for modid ([a-z0-9_.-]+)");
-    /** Log lines start with "[14Oct2026 10:29:28.182]" or "[10:29:28]"; anything else belongs to the line above. */
-    private static final Pattern LOG_LINE = Pattern.compile("^\\[(?:\\d{2}[A-Za-z]{3}\\d{4} |\\d{2}:\\d{2}:\\d{2}\\])");
 
     /**
      * Adds what the game log knows: when a mod failed to load earlier in the session, the crash report often blames
@@ -252,7 +256,7 @@ public final class CrashTranslator {
     /** The error under a log line: the last "Caused by:" of its stack trace, or the first line. */
     private static String logError(String[] lines, int at) {
         String error = null;
-        for (int j = at + 1; j < lines.length && j < at + 400 && !LOG_LINE.matcher(lines[j]).find(); j++) {
+        for (int j = at + 1; j < lines.length && j < at + 400 && !LogStamp.starts(lines[j]); j++) {
             String l = lines[j].strip();
             if (j == at + 1 && !l.startsWith("at ")) error = l;
             else if (l.startsWith("Caused by: ")) error = l.substring("Caused by: ".length());
@@ -720,21 +724,24 @@ public final class CrashTranslator {
         return checkengine.core.text.Lang.get("crash.find.hint", checkengine.core.text.Lang.get("crash.find.rounds"));
     }
 
+    /** What is known about a mod that wasn't there at the last start that worked. */
+    static final String NEW_SINCE = "it is new since the modpack last worked";
     private static final Pattern TRY_UPDATING = Pattern.compile("Try updating (.+?) first\\. If it still crashes, ");
     private static final Pattern UPDATE_SURE = Pattern.compile("If there's a newer version of (.+?), update it\\. If you "
-            + "already have the newest one, remove .+? or send this crash report to its author\\.");
+            + "already have the newest one, remove .+? or (?:send this crash report|make a help file and send that) to its author\\.");
 
     /**
-     * {@code fix} for a blamed mod that was added right before the crash: turn it off, not "try updating it first"
-     * (0.31 Prism round: a mod just put in is the change to undo). Other fixes stay as they are.
+     * {@code fix} for a blamed mod that is new since the modpack last worked: turn it off, not "try updating it first"
+     * (0.31 Prism round: a mod just put in is the change to undo). That start can be long ago, so it never says "right
+     * before this crash" (0.31.3). Other fixes stay as they are.
      */
     public static String forJustAdded(String fix) {
         if (fix == null) return null;
         String r = TRY_UPDATING.matcher(fix).replaceFirst(m -> Matcher.quoteReplacement("Turn " + m.group(1)
-                + " off first: it was added right before this crash. If it still crashes, "));
+                + " off first: " + NEW_SINCE + ". If it still crashes, "));
         return UPDATE_SURE.matcher(r).replaceFirst(m -> Matcher.quoteReplacement("Turn " + m.group(1)
-                + " off: it was added right before this crash. If you need it, look for a newer version or send this "
-                + "crash report to its author."));
+                + " off: " + NEW_SINCE + ". If you need it, look for a newer version or make a "
+                + "help file and send that to its author."));
     }
 
     /** The start of the sentence about what changed. */
@@ -749,6 +756,69 @@ public final class CrashTranslator {
 
     private static final Pattern CLASS_FILE = Pattern.compile("class file version (\\d+)");
     private static final Pattern MC_VERSION = Pattern.compile("^\\s*Minecraft Version: (\\S+)");
+
+    private static final Pattern MEMORY = Pattern.compile("OutOfMemoryError: ([^\n]+)");
+    /** Out of memory, but not of the memory a launcher's setting gives. */
+    static final String MEMORY_LIMIT = "memory-limit";
+    /** Its kind when one piece of code asked for far too much at once: the mod on top of the stack is a suspect. */
+    static final String ASKED_TOO_MUCH = "asked-too-much";
+
+    /**
+     * An OutOfMemoryError that more RAM for the game doesn't help, or makes worse (0.31.3): no room for another thread,
+     * for memory outside the game's own, for loaded code, or for one absurdly long list. Null for a full heap.
+     */
+    private static Finding otherMemory(String all) {
+        Matcher m = MEMORY.matcher(all);
+        if (!m.find()) return null;
+        String why = m.group(1);
+        if (why.contains("native thread")) {
+            return new Finding(Severity.ERROR, MEMORY_LIMIT, "The system had no room for another thread",
+                    "The game asked the system for one more thread (a worker) and didn't get it. That memory comes on top "
+                            + "of the game's own, so a higher memory setting leaves less for it.",
+                    "Restart the PC and close other programs. If the game's memory is set very high, lower it a little. "
+                            + "If it comes back, a mod keeps starting threads: " + findHint(), List.of());
+        }
+        if (why.toLowerCase(java.util.Locale.ROOT).contains("direct buffer") || why.contains("Map failed")) {
+            return new Finding(Severity.ERROR, MEMORY_LIMIT, "Ran out of memory outside the game's own",
+                    "Graphics and network data live outside the memory you give the game, and that part was full.",
+                    "Close other programs and try without shaders or big resource packs. If it comes back: " + findHint(),
+                    List.of());
+        }
+        if (why.contains("Metaspace") || why.contains("class space")) {
+            return new Finding(Severity.ERROR, MEMORY_LIMIT, "Ran out of room for the mods' code",
+                    "Java keeps the loaded code of every mod in a place of its own, and that was full. The game's normal "
+                            + "memory setting doesn't change it.",
+                    "Look in your launcher's Java arguments for -XX:MaxMetaspaceSize or -XX:CompressedClassSpaceSize and "
+                            + "take it out.", List.of());
+        }
+        if (why.contains("array size")) {
+            return new Finding(Severity.ERROR, MEMORY_LIMIT, "Something asked for an impossibly long list",
+                    "One piece of code asked for a list longer than Java can make. That is a bug or a broken number in a "
+                            + "file. The memory setting has nothing to do with it.",
+                    findHint(), List.of()).kind(ASKED_TOO_MUCH);
+        }
+        return null;
+    }
+
+    private static final Pattern MAJOR = Pattern.compile("Unsupported class file major version (\\d+)");
+    private static final Pattern JAVA_VERSION = Pattern.compile("^\\s*Java Version: (?:1\\.)?(\\d+)");
+
+    /**
+     * "Unsupported class file major version 69": the loader's code reader is older than the Java it runs on (0.31.3).
+     * The mod in the stack is only the first one read. Null when the report says the game ran on another Java.
+     */
+    private static Finding javaTooNew(String all, String[] lines) {
+        Matcher m = MAJOR.matcher(all);
+        if (!m.find()) return null;
+        int java = Integer.parseInt(m.group(1)) - 44;
+        for (String l : lines) {
+            Matcher v = JAVA_VERSION.matcher(l);
+            if (v.find() && Integer.parseInt(v.group(1)) != java) return null;
+        }
+        return new Finding(Severity.ERROR, "wrong-java", "This Java is too new",
+                "The game ran on Java " + java + ", and this Minecraft's mod loader can't read code for it yet.",
+                javaFix("", lines), List.of());
+    }
 
     /** The Java to pick: the one the mod was built for, else the one this Minecraft version needs. */
     static String javaFix(String trace, String[] lines) {
@@ -773,6 +843,10 @@ public final class CrashTranslator {
         return "Let your launcher pick Java automatically for this modpack (Minecraft 1.20.1 uses Java 17, 1.21.1 uses "
                 + "Java 21, 26.1 uses Java 25).";
     }
+
+    /** "... in demogrease.mixins.json:PlayerMixin failed injection check": the patch file names its mod. */
+    private static final Pattern PATCH_NAMED = Pattern.compile(
+            "(?:\\bin |Mixin \\[|failed )([A-Za-z0-9_.$-]+\\.json):[\\w.$]+");
 
     /** A crash while playing or starting up: work out which mod, and recognise the common cases. */
     private static Finding runtimeCrash(String[] lines, int exceptionLine, String description, String exception) {
@@ -806,6 +880,8 @@ public final class CrashTranslator {
                     "Someone held F3+C for 10 seconds, which crashes the game on purpose to test crash handling.",
                     "Nothing to fix. Just start the game again.", List.of());
         }
+        Finding limit = otherMemory(all);
+        if (limit != null) return limit;
         if (all.contains("OutOfMemoryError")) {
             return new Finding(Severity.ERROR, "out-of-memory", "Minecraft ran out of memory",
                     "The game used all the RAM it was given and crashed.",
@@ -814,6 +890,8 @@ public final class CrashTranslator {
                             + "Big modpacks usually want 8 to 12 GB. Don't give it more than about half your PC's RAM.",
                     List.of());
         }
+        Finding tooNew = javaTooNew(all, lines);
+        if (tooNew != null) return tooNew;
         if (all.contains("UnsupportedClassVersionError")) {
             return new Finding(Severity.ERROR, "wrong-java", "Wrong Java version",
                     "A mod was built for a newer Java than the one running the game." + where,
@@ -857,6 +935,10 @@ public final class CrashTranslator {
         }
         if (all.contains("MixinApplyError") || all.contains("InvalidInjectionException")
                 || all.contains("MixinTransformerError") || all.contains("InjectionError")) {
+            if (mixinMod == null && culprit == null) {
+                Matcher named = PATCH_NAMED.matcher(all);
+                if (named.find()) mixinMod = modFromMixinRef(named.group(1));
+            }
             if (mixinMod != null) {
                 culprit = suspects.containsKey(mixinMod) ? suspects.get(mixinMod) + " (" + mixinMod + ")" : mixinMod;
                 where = "\nThe patch that failed belongs to " + culprit + ".";
@@ -914,7 +996,7 @@ public final class CrashTranslator {
                 "Minecraft crashed with: " + exception + where + suspectLine,
                 culprit != null
                         ? updateOrRemove(culprit, "its issue tracker")
-                        : findHint() + " Or send this crash report to the modpack or mod authors.",
+                        : findHint() + " Or make a help file and send that to the modpack or mod authors.",
                 List.of()).kind(culprit != null ? null : NO_MOD_NAMED);
     }
 
@@ -949,6 +1031,13 @@ public final class CrashTranslator {
         }
         String who = mod != null ? mod : "a mod";
         String lib = jar != null && (mod == null || !jar.toLowerCase().contains(mod.toLowerCase())) ? jar : null;
+        if (java.util.Arrays.stream(lines).anyMatch(l -> l.startsWith("-- Affected level --"))) { // in a world (0.31.3)
+            return new Finding(Severity.ERROR, Finding.TIMING_CRASH, "Random timing crash" + (mod != null ? " (" + mod + ")" : ""),
+                    "Two parts of the game used the same list at the same moment" + (lib != null ? " (in " + lib + ")" : "")
+                            + ", and it broke. This depends on timing, so it happens at random.",
+                    "Start the game again. If it keeps crashing like this, update " + who + (lib != null ? " and " + lib : "")
+                            + ".", List.of());
+        }
         return new Finding(Severity.ERROR, Finding.TIMING_CRASH, "Random timing crash while loading"
                 + (mod != null ? " (" + mod + ")" : ""),
                 "Mods are set up at the same time to load faster. " + who + " and another mod added to the same list "
@@ -1026,7 +1115,10 @@ public final class CrashTranslator {
         }
         String[] parts = ref.split("[.]");
         for (int i = 1; i < parts.length; i++) {
-            if (parts[i].equals("mixin") || parts[i].equals("mixins")) return parts[i - 1].toLowerCase();
+            if (!parts[i].equals("mixin") && !parts[i].equals("mixins")) continue;
+            int at = i - 1; // "com.demo.client.mixin.X": client is a folder, the mod is before it (0.31.3)
+            while (at >= 0 && parts[at].matches("client|common|server|core|main|forge|neoforge|fabric")) at--;
+            return at < 0 ? null : parts[at].toLowerCase();
         }
         return null;
     }
@@ -1037,7 +1129,7 @@ public final class CrashTranslator {
      */
     private static String updateOrRemove(String mod, String reportTo) {
         return "If there's a newer version of " + mod + ", update it. If you already have the newest one, remove "
-                + mod + " or send this crash report to " + reportTo + ".";
+                + mod + " or make a help file and send that to " + reportTo + ".";
     }
 
     /** "1.1.3 or above" stays, "any" becomes "any version". */

@@ -2,6 +2,8 @@ package checkengine.early;
 
 import checkengine.core.model.Dependency;
 import checkengine.core.model.ModInfo;
+import checkengine.core.model.ModJar;
+import checkengine.core.scan.LanguageNeeds;
 import checkengine.core.scan.LoadBlockers.Blocker;
 import checkengine.core.scan.LoadBlockers.Kind;
 import java.util.ArrayList;
@@ -10,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import checkengine.core.version.VersionRange;
 import net.neoforged.fml.loading.FMLConfig;
@@ -27,7 +30,8 @@ import org.apache.maven.artifact.versioning.ArtifactVersion;
 final class DependencyRules {
     private DependencyRules() {}
 
-    static List<Blocker> check(List<IModFile> files) {
+    /** @param jars every jar of the mods folder, only read when a language seems missing; may give null */
+    static List<Blocker> check(List<IModFile> files, Supplier<List<ModJar>> jars) {
         // Like NeoForge, when a mod id shows up twice only the newest copy counts.
         Map<String, IModInfo> mods = new LinkedHashMap<>();
         for (IModFile file : files) {
@@ -58,6 +62,7 @@ final class DependencyRules {
                 }
             }
         }
+        out.addAll(LanguageNeeds.missing(languages(files), versions.keySet(), jars, ModJar.Kind.NEOFORGE));
         return out;
     }
 
@@ -73,6 +78,17 @@ final class DependencyRules {
                         .toList();
                 out.add(new ModInfo(mod.getModId(), mod.getVersion().toString(), mod.getDisplayName(), deps));
             }
+        }
+        return out;
+    }
+
+    /** The language each mod is written in: the loader stops without it, but doesn't count it as a needed mod. */
+    private static List<LanguageNeeds.Need> languages(List<IModFile> files) {
+        List<LanguageNeeds.Need> out = new ArrayList<>();
+        for (IModFile file : files) {
+            if (file.getModFileInfo() == null) continue;
+            file.getModFileInfo().requiredLanguageLoaders().forEach(l -> file.getModInfos()
+                    .forEach(m -> out.add(new LanguageNeeds.Need(m.getModId(), m.getDisplayName(), l.languageName()))));
         }
         return out;
     }

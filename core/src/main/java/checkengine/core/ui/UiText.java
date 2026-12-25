@@ -57,7 +57,19 @@ public final class UiText {
     /** The Help menu's row for the pack maker's link: "Demo Modpack's Discord", or a plain name for any other page. */
     public static String helpLinkLabel(String packName, String link) {
         String owner = packName == null ? "The modpack" : packName;
-        return owner + "'s " + (link.toLowerCase(Locale.ROOT).contains("discord") ? "Discord" : "help page");
+        String host = host(link);
+        // only Discord's own addresses are called Discord; any other link says where it goes (0.31.4)
+        if (host.matches("(?:.+\\.)?(?:discord\\.gg|discord\\.com|discordapp\\.com)")) return owner + "'s Discord";
+        return owner + "'s help page (" + (host.length() > 40 ? host.substring(0, 12) + "..." + host.substring(host.length() - 25) : host) + ")";
+    }
+
+    private static String host(String link) {
+        try {
+            String host = java.net.URI.create(link).getHost();
+            return host == null ? "a web page" : host.toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException e) {
+            return "a web page";
+        }
     }
 
     /** Whether this button closes the screen, so it belongs far right. */

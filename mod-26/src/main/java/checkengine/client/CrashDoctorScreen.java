@@ -146,7 +146,7 @@ public final class CrashDoctorScreen extends CardScreen {
         // the blamed mod is already gone: no "update it", say so instead
         String fix = v.gone() && name != null ? tr(crash.sure() ? "checkengine.crash.fix.removed" : "checkengine.crash.fix.removed_maybe", name)
                 : shown.fix() == null ? null : itNotName(words.apply(crash.fixShown(v.rescuable() ? shown.fix()
-                : checkengine.core.crash.WorldRescue.fixWithoutRescue(shown.fix()))), name, head);
+                : checkengine.core.crash.WorldRescue.fixWithoutRescue(shown.fix()), BootCheck.ready())), name, head);
         // no list of changes on this page: no sentence that points at it
         if (crash.beforeInstall() || crash.changes() == null || crash.changes().isEmpty()) fix = CrashTranslator.withoutChanges(fix);
         if (v.firstTime()) {
@@ -176,7 +176,8 @@ public final class CrashDoctorScreen extends CardScreen {
             // The blamed mod is among the changes: say so, and lead the fix with the button that undoes it.
             Changes.Change change = changeOf(crash);
             boolean goBack = change != null && v.canGoBack();
-            if (change != null) {
+            // a fix that says "new since the modpack last worked" itself needs no line of its own above it
+            if (change != null && (fix == null || !fix.contains("new since the modpack last worked"))) {
                 out.add(new Card.Para(tr(change.type() == Changes.Type.ADDED ? "checkengine.crash.reason.added"
                         : "checkengine.crash.reason.updated"), Kit.MUTED));
                 out.add(new Card.Gap(1));
@@ -290,7 +291,7 @@ public final class CrashDoctorScreen extends CardScreen {
             any = true;
         }
         List<Finding> others = crash.others(v.names());
-        if (!v.slim() && !others.isEmpty()) {
+        if (!others.isEmpty()) { // with another crash helper too: it doesn't list these
             if (any) out.add(new Card.Gap(4));
             out.add(new Card.Heading(tr("checkengine.crash.lines.also")));
             for (Finding f : others) out.add(new Card.Para("- " + f.title(), Kit.TEXT));
@@ -343,7 +344,7 @@ public final class CrashDoctorScreen extends CardScreen {
     /** What changed since the modpack last worked, when there is nothing to go back to. */
     private static Screen changed(Screen back, LastCrash crash) {
         List<Block> body = new ArrayList<>();
-        body.add(new Card.Para(crash.changes().summary(), Kit.TEXT));
+        body.add(new Card.Para(crash.changes().onScreen(), Kit.TEXT));
         return page(Kit.Icon.AMBER_LAMP, tr("checkengine.crash.changed.name"), tr("checkengine.crash.changed.since"), Kit.MUTED,
                 body, List.of(), false, List.of(button("close", "checkengine.screen.done")),
                 () -> Minecraft.getInstance().setScreen(back)).on("close", () -> Minecraft.getInstance().setScreen(back));
@@ -387,7 +388,9 @@ public final class CrashDoctorScreen extends CardScreen {
         body.add(new Card.Heading(tr("checkengine.rescue.good_to_know")));
         body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.rescue.gone"), Kit.TEXT));
         body.add(new Card.Gap(3));
-        body.add(new Card.Para(tr("checkengine.rescue.also"), Kit.MUTED));
+        body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.rescue.also"), Kit.TEXT));
+        body.add(new Card.Gap(3));
+        body.add(new Card.Lamp(Card.LampKind.WARNING, tr("checkengine.rescue.only_this"), Kit.TEXT));
         return page(Kit.Icon.AMBER_LAMP, tr("checkengine.crash.rescue").toUpperCase(Locale.ROOT), tr("checkengine.rescue.sub", name),
                 Kit.MUTED, body, List.of(button("start", "checkengine.rescue.start")), true,
                 List.of(button("close", "checkengine.screen.cancel")), () -> Minecraft.getInstance().setScreen(back))
@@ -459,9 +462,18 @@ public final class CrashDoctorScreen extends CardScreen {
             body.add(new Card.Divider());
             body.add(new Card.Gap(4));
         }
+        if (worlds.isEmpty() && plan.hasMods()) { // quiet by date is no "safe": one calm line (0.31.2)
+            body.add(new Card.Lamp(Card.LampKind.WARNING, checkengine.core.text.Lang.get("window.goback.worlds.calm"), Kit.TEXT));
+            body.add(new Card.Gap(5));
+            body.add(new Card.Divider());
+            body.add(new Card.Gap(4));
+        }
         body.add(new Card.Heading(tr("checkengine.goback.what_changes")));
         body.add(new Card.Para(plan.summary() + ".", Kit.TEXT));
-        List<String> changes = plan.lines().stream().filter(l -> !l.contains("can't put it back")).toList();
+        // Both mods and configs changed: the player picks, so a line about configs stands under that choice (0.31.4)
+        boolean choice = plan.hasMods() && !plan.configs().isEmpty();
+        List<String> changes = plan.lines().stream().filter(l -> !l.contains("can't put it back"))
+                .filter(l -> !choice || !GoBack.aboutConfigs(l)).toList();
         for (String l : changes.stream().limit(10).toList()) body.add(new Card.Para(checkengine.core.ui.ModLine.parts("- ", l, Kit.MUTED, Kit.NAME)));
         if (changes.size() > 10) body.add(new Card.Para(tr("checkengine.goback.more", changes.size() - 10), Kit.MUTED));
         if (!plan.notKept().isEmpty() || plan.note() != null) {
@@ -475,8 +487,6 @@ public final class CrashDoctorScreen extends CardScreen {
         }
         body.add(new Card.Gap(5));
         body.add(new Card.Lamp(Card.LampKind.WORKED, tr("checkengine.goback.safe"), Kit.TEXT));
-        // Both mods and configs changed: the player picks (a modpack maker's own config edits may be among them).
-        boolean choice = plan.hasMods() && !plan.configs().isEmpty();
         List<Card.Button> left = new ArrayList<>();
         if (choice) {
             // first and copper: the modpack maker's setting, else Mods only when the blamed mod changed (PackInfo.goBackConfigsFirst)
@@ -485,7 +495,11 @@ public final class CrashDoctorScreen extends CardScreen {
             left.add(configsFirst ? all : mods);
             left.add(configsFirst ? mods : all);
             body.add(new Card.Gap(3));
-            body.add(new Card.Para(tr("checkengine.goback.both.note") + "\n" + tr("checkengine.goback.mods_only.note"), Kit.MUTED));
+            body.add(new Card.Para(tr("checkengine.goback.both.note"), Kit.MUTED));
+            List<String> configLines = plan.lines().stream().filter(GoBack::aboutConfigs).toList();
+            for (String l : configLines.stream().limit(6).toList()) body.add(new Card.Para("- " + l, Kit.MUTED));
+            if (configLines.size() > 6) body.add(new Card.Para(tr("checkengine.goback.more", configLines.size() - 6), Kit.MUTED));
+            body.add(new Card.Para(tr("checkengine.goback.mods_only.note"), Kit.MUTED));
         } else {
             left.add(button("all", "checkengine.crash.go_back"));
         }
@@ -534,6 +548,7 @@ public final class CrashDoctorScreen extends CardScreen {
         }
         body.add(new Card.Gap(4));
         body.add(new Card.Para(tr("checkengine.goback.put_back.note"), Kit.MUTED));
+        body.add(new Card.Para(tr("checkengine.goback.later"), Kit.MUTED));
         return page(ok ? Kit.Icon.GREEN_LAMP : Kit.Icon.RED_LAMP, tr(ok ? "checkengine.goback.done.name" : "checkengine.goback.failed.name"),
                 tr(ok ? "checkengine.goback.done.sub" : "checkengine.goback.failed.sub"), ok ? Kit.GREEN : Kit.RED, body,
                 List.of(button("quit", "checkengine.screen.quit"), button("putback", "checkengine.goback.put_back")), ok, List.of(),
@@ -544,7 +559,7 @@ public final class CrashDoctorScreen extends CardScreen {
                     boolean putOk = true;
                     boolean all = true;
                     try {
-                        GoBack.PutBackResult back = GoBack.putBackNow(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
+                        GoBack.PutBackResult back = GoBack.putBackNow(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder(), true);
                         checkengine.core.strip.GoBackPlans.refresh(FMLPaths.GAMEDIR.get(), BootCheck.outputFolder());
                         said.addAll(WarningsScreen.putBackSaid(back, tr("checkengine.putback.done")));
                         all = back.complete();

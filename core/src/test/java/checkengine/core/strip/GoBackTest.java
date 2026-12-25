@@ -192,8 +192,8 @@ class GoBackTest {
         assertTrue(plan.restore().contains(new GoBack.Restore("Create", "create-6.0.3.jar", "create-6.0.4.jar")));
         assertTrue(plan.restore().contains(new GoBack.Restore("Gone Mod", "gone-2.0.jar", null)));
         assertEquals(1, plan.configs().size());
-        assertEquals("Turn off 1 new mod, switch 1 mod back to the version that worked, put back 1 removed mod, put back 1 config "
-                + "file", plan.summary());
+        assertEquals("Turn off 1 new mod, switch 1 mod back to the version that worked, put back 1 removed mod, put back 1 mod "
+                + "settings file", plan.summary());
         assertTrue(plan.lines().contains("Switch Create back to the version that worked (create-6.0.3.jar)"), plan.lines().toString());
 
         assertTrue(GoBack.apply(game, ce(), plan).isEmpty());
@@ -206,7 +206,7 @@ class GoBackTest {
         assertTrue(GoBack.plan(game, ce()).isEmpty(), "back to when it worked");
         assertTrue(GoBack.done(ce()));
         String undo = GoBack.undoSummary(ce());
-        assertTrue(undo.startsWith("Switch 2 mods back on, switch off the 2 mods Go back brought back, put back your configs (Go back "
+        assertTrue(undo.startsWith("Switch 2 mods back on, switch off the 2 mods Go back brought back, put back your mod settings (Go back "
                 + "ran "), undo);
 
         assertFalse(GoBack.putBack(game, ce()).isEmpty());

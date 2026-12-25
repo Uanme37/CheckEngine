@@ -59,6 +59,7 @@ public final class StartLog {
         try {
             LaunchRecord.Launch previous = LaunchRecord.previous(checkEngineFolder);
             if (previous == null || previous.started() <= 0) return;
+            if (LaunchRecord.previousWasSearchRound(checkEngineFolder)) return; // it crashes on purpose
             List<Entry> all = load(checkEngineFolder);
             if (all.stream().anyMatch(e -> e.started() == previous.started())) return;
             all.add(new Entry(previous.started(), ended(gameDir, checkEngineFolder, previous)));
@@ -151,16 +152,40 @@ public final class StartLog {
         }
     }
 
+    /**
+     * What Health's header says while a crash is newer than the last good start: this start is fine, and what happened
+     * before it (0.31.4; it said "Crashed" above green ticks). Counted in the row of starts; where that row doesn't
+     * show it all, only the day of the last crash.
+     *
+     * @param last when the newest crash report was written
+     */
+    public static String crashedLine(List<Box> boxes, long last) {
+        int i = boxes.size() - 1;
+        while (i >= 0 && boxes.get(i).lamp() != Lamp.CRASHED) i--;
+        int newest = i, count = 0;
+        for (; i >= 0 && boxes.get(i).lamp() == Lamp.CRASHED; i--) count++;
+        boolean all = i >= 0; // a good start is in front of them: none is missing
+        String day = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
+                .format(LocalDateTime.ofInstant(Instant.ofEpochMilli(last), ZoneId.systemDefault()));
+        if (newest < 0 || !all) return checkengine.core.text.Lang.get("health.crashed.last", day);
+        return count == 1 ? checkengine.core.text.Lang.get("health.crashed.one", day)
+                : count == 2 ? checkengine.core.text.Lang.get("health.crashed.two", day)
+                : checkengine.core.text.Lang.get("health.crashed.many", count, day);
+    }
+
     /** As {@link #lamps}, with when each start began and how long it took. */
     public static List<Box> boxes(Path checkEngineFolder, List<LaunchHistory.Launch> history, int max) {
         long usual = LaunchHistory.usual(history);
         TreeMap<Long, Box> byTime = new TreeMap<>();
+        java.util.Set<Long> known = new java.util.HashSet<>(); // those that say themselves when they began (0.31.4)
         for (int i = 0; i < history.size(); i++) {
-            long at = millis(history.get(i).when());
+            long at = millis(history.get(i).when()), key = history.get(i).started();
             if (at < 0) at = i; // an old entry without a readable time keeps its place in front
-            while (byTime.containsKey(at)) at++;
+            if (key > 0 && !byTime.containsKey(key)) known.add(key);
+            else key = at;
+            while (byTime.containsKey(key)) key++;
             long ms = history.get(i).ms();
-            byTime.put(at, new Box(LaunchHistory.clearlySlower(ms, usual) ? Lamp.SLOWER : Lamp.WORKED, at, ms));
+            byTime.put(key, new Box(LaunchHistory.clearlySlower(ms, usual) ? Lamp.SLOWER : Lamp.WORKED, at, ms));
         }
         LaunchRecord.Launch current = LaunchRecord.current(checkEngineFolder);
         List<Entry> log = load(checkEngineFolder);
@@ -169,9 +194,14 @@ public final class StartLog {
             Entry e = log.get(i);
             if (e.end() == End.FAILED) failed.put(e.started(), new Box(Lamp.CRASHED, e.started(), -1));
             if (e.end() != End.CRASHED) continue;
-            // its own lamp is the first one after it began and before the next launch began; the history only has minutes
+            if (known.contains(e.started())) {
+                byTime.computeIfPresent(e.started(), (k, b) -> new Box(Lamp.CRASHED, b.at(), b.ms()));
+                continue;
+            }
+            // an older one's is the first after it began and before the next launch began: the history only had minutes
             long next = i + 1 < log.size() ? log.get(i + 1).started() : current == null ? Long.MAX_VALUE : current.started();
             Long own = byTime.ceilingKey(e.started() - e.started() % 60_000);
+            while (own != null && known.contains(own)) own = byTime.higherKey(own);
             if (own != null && own <= next) byTime.put(own, new Box(Lamp.CRASHED, byTime.get(own).at(), byTime.get(own).ms()));
             else failed.put(e.started(), new Box(Lamp.CRASHED, e.started(), -1));
         }

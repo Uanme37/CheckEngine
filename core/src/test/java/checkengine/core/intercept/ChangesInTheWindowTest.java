@@ -27,7 +27,7 @@ class ChangesInTheWindowTest {
         Changes changes = new Changes("2026-12-11T14:00", List.of(
                 new Changes.Change(Changes.Type.ADDED, "demodungeons", "Demo Dungeons", null, "3.1", "demodungeons-3.1.jar")));
         Message m = LaunchIntercept.sayChanges(crashed(), changes);
-        assertEquals(List.of("+ Demo Dungeons 3.1"), m.changed());
+        assertEquals(List.of("New: Demo Dungeons 3.1"), m.changed());
         assertEquals(List.of("A mod added or updated since the game last started fine may be the cause: they are listed "
                 + "here under Changed since it last worked. Check Engine can't tell which other mod caused it."), m.fixes());
         assertTrue(m.changedSince() != null && m.changedSince().contains("14:00"), m.changedSince());

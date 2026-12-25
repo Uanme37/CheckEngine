@@ -10,6 +10,10 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 repositories {
     maven { url = 'https://maven.neoforged.net/releases' }
+    maven { // com.mojang:logging, only for the tests
+        url = 'https://libraries.minecraft.net'
+        content { includeGroup 'com.mojang' }
+    }
 }
 
 dependencies {
@@ -20,6 +24,19 @@ dependencies {
     compileOnly 'org.slf4j:slf4j-api:2.0.16'
     compileOnly 'net.neoforged:mergetool:2.0.0:api'
     compileOnly 'org.jetbrains:annotations:24.1.0'
+    testImplementation platform('org.junit:junit-bom:5.11.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly 'com.electronwill.night-config:core:3.8.3'
+    testRuntimeOnly 'com.electronwill.night-config:toml:3.8.3'
+    testRuntimeOnly('com.mojang:logging:1.6.11')
+}
+
+// the tests talk to the check through the loader's own types
+configurations.testImplementation.extendsFrom configurations.compileOnly
+test {
+    useJUnitPlatform()
+    workingDir = temporaryDir // the loader writes a logs folder
 }
 
 def modProject = project(':mod-26')

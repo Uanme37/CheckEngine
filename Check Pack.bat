@@ -2,6 +2,8 @@
 rem Check Engine: drag a modpack folder (e.g. a CurseForge instance) onto this file to check it before launching.
 rem Works on any PC that has played modern modded Minecraft: it borrows the Java 17/21 that the launchers install.
 setlocal EnableExtensions
+rem Programs are never taken from the folder this happens to run in.
+set "NoDefaultCurrentDirectoryInExePath=1"
 
 rem --- Find the Check Engine program: next to this file (download), or in the project's build folder (dev).
 set "JAR="
@@ -23,7 +25,7 @@ for %%J in (
     "%APPDATA%\.minecraft\runtime\java-runtime-gamma\windows-x64\java-runtime-gamma\bin\java.exe"
     "%LOCALAPPDATA%\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime\java-runtime-delta\windows-x64\java-runtime-delta\bin\java.exe"
     "%JAVA_HOME%\bin\java.exe"
-    "java"
+    "java.exe"
 ) do call :try %%J
 if not defined JAVA (
     for /d %%D in ("%USERPROFILE%\.gradle\jdks\*21*") do call :try "%%D\bin\java.exe"
@@ -35,16 +37,55 @@ if not defined JAVA (
 )
 
 set "PACK=%~1"
-if "%PACK%"=="" (
+rem The program then leaves out tips about words only its command line takes.
+set "CHECK_PACK_BAT=1"
+set "BAT=%~f0"
+set "BATNAME=%~nx0"
+
+rem --- Windows drops a folder like Rock&Stone without quotes: only "Rock" gets here, and the rest of the name would run
+rem     as a command after this file. So an "&" that isn't in the folder's name (or this file's) stops it, and "exit"
+rem     closes the whole window before that second half gets its turn.
+setlocal EnableDelayedExpansion
+set "SPLIT="
+set "LINE=!CMDCMDLINE!"
+if "!LINE:%BATNAME%=!"=="!LINE!" set "LINE="
+if defined LINE for /f "delims=" %%P in ("!BAT!") do set LINE=!LINE:"%%P"=!
+if defined LINE if defined PACK for /f "delims=" %%P in ("!PACK!") do set LINE=!LINE:"%%P"=!
+if defined LINE if not "!LINE:&=!"=="!LINE!" set "SPLIT=1"
+endlocal & set "SPLIT=%SPLIT%"
+if defined SPLIT (
+    echo The folder's name has an "&" in it, and Windows cut the name off there. Nothing was checked.
+    echo Rename the folder, or double-click "Check Pack.bat" and paste the folder's path.
+    pause
+    exit 2
+)
+
+if not defined PACK (
     echo Drag a modpack folder onto "Check Pack.bat", or paste its path here.
     set /p "PACK=Modpack folder: "
 )
-set "PACK=%PACK:"=%"
+if defined PACK set "PACK=%PACK:"=%"
+if defined PACK set "PACK=%PACK:/=\%"
+:trim
+if not defined PACK (
+    echo No folder was given. Nothing was checked.
+    pause
+    exit /b 2
+)
+if "%PACK:~-1%"==" " set "PACK=%PACK:~0,-1%" & goto trim
+if "%PACK:~-1%"=="\" set "PACK=%PACK:~0,-1%" & goto trim
 
 rem --- A pack export (.zip / .mrpack): check it before uploading.
 set "EXPORT="
 if /i "%PACK:~-4%"==".zip" set "EXPORT=1"
 if /i "%PACK:~-7%"==".mrpack" set "EXPORT=1"
+if defined EXPORT if not exist "%PACK%" (
+    echo.
+    echo That file doesn't exist. Check its name and drop it again.
+    echo Nothing was checked.
+    pause
+    exit /b 2
+)
 if defined EXPORT (
     echo.
     "%JAVA%" -jar "%JAR%" exportcheck "%PACK%"
@@ -53,21 +94,39 @@ if defined EXPORT (
     exit /b
 )
 
+if not exist "%PACK%\" (
+    echo.
+    echo That folder doesn't exist. Check its name and drop it again.
+    echo Nothing was checked.
+    pause
+    exit /b 2
+)
+rem --- Prism Launcher keeps the game's own files one folder down.
+if not exist "%PACK%\mods\" (
+    if exist "%PACK%\minecraft\mods\" (
+        set "PACK=%PACK%\minecraft"
+    ) else if exist "%PACK%\.minecraft\mods\" set "PACK=%PACK%\.minecraft"
+)
+
 if exist "%PACK%\checkengine\strip-mine.properties" call :stripcheck
 if exist "%PACK%\checkengine\undo-new-mods.properties" call :putback
 if exist "%PACK%\checkengine\go-back.properties" call :goputback
 echo.
-if not exist "%PACK%\checkengine" mkdir "%PACK%\checkengine" 2>nul
 "%JAVA%" -jar "%JAR%" scan "%PACK%" --out "%PACK%\checkengine\check-report.txt"
-if errorlevel 2 (
-    echo.
-    echo Couldn't check that folder. Is it a modpack folder with a mods folder inside?
-) else if errorlevel 1 (
-    echo.
-    echo Fix the problems above before launching, or the game will probably crash while loading.
-) else (
-    echo.
+set "RESULT=%ERRORLEVEL%"
+echo.
+if "%RESULT%"=="0" (
     echo Looks good to launch.
+) else if "%RESULT%"=="1" (
+    echo Fix the problems above before launching, or the game will probably crash while loading.
+) else if "%RESULT%"=="3" (
+    echo Nothing was checked: Check Engine checks the mods of NeoForge and Forge modpacks, and found none here.
+    if not exist "%PACK%\crash-reports\*.txt" (
+        pause
+        exit /b 3
+    )
+) else (
+    echo Couldn't check that folder. Is it a modpack folder with a mods folder inside? Nothing was checked.
 )
 
 rem --- Mods that flood the game log (only shown when some do).
@@ -76,6 +135,7 @@ if errorlevel 1 (
     echo.
     type "%TEMP%\checkengine-logs.txt"
 )
+del "%TEMP%\checkengine-logs.txt" >nul 2>&1
 
 rem --- The same ingot or ore from several mods (only shown when there is some).
 "%JAVA%" -jar "%JAR%" materials "%PACK%" > "%TEMP%\checkengine-materials.txt" 2>nul
@@ -83,9 +143,12 @@ if errorlevel 1 (
     echo.
     type "%TEMP%\checkengine-materials.txt"
 )
+del "%TEMP%\checkengine-materials.txt" >nul 2>&1
 
 echo.
 echo Want to check it against a server? Drag the server's folder or its server pack .zip into this window,
+rem empty first: a PC can have a setting of this name, and that isn't an answer
+set "SERVER="
 set /p "SERVER=then press Enter (or just press Enter to skip): "
 if defined SERVER call :compare
 
@@ -102,12 +165,17 @@ exit /b
 :export
 echo.
 "%JAVA%" -jar "%JAR%" export "%PACK%"
-if not errorlevel 1 start "" "%PACK%\checkengine"
+rem Windows' own explorer, by its full path: "start" would run a checkengine.bat lying next to the folder
+if not errorlevel 1 "%SystemRoot%\explorer.exe" "%PACK%\checkengine"
 exit /b
 
 :compare
 set "SERVER=%SERVER:"=%"
 echo.
+if not exist "%SERVER%" (
+    echo That server folder or file doesn't exist. Nothing was compared.
+    exit /b
+)
 "%JAVA%" -jar "%JAR%" compare "%PACK%" "%SERVER%"
 exit /b
 
@@ -117,12 +185,14 @@ set "SHOW="
 set /p "SHOW=This modpack has crashed before. Explain its last crash? (y/n): "
 if /i not "%SHOW%"=="y" exit /b
 "%JAVA%" -jar "%JAR%" crash "%PACK%"
+rem 4: a test crash (F3+C), so there is no mod to look for and nothing to go back from
+if "%ERRORLEVEL%"=="4" exit /b
 echo.
 "%JAVA%" -jar "%JAR%" goback "%PACK%" list && goto dig
 rem a launcher Check Engine hasn't been tried in: no offer to switch mods, the tool says why (0.31)
 "%JAVA%" -jar "%JAR%" launcher "%PACK%" >nul || goto nofix
 set "UNDO="
-set /p "UNDO=Go back to when it worked? Nothing is deleted (y = mods and configs, m = mods only, n = no): "
+set /p "UNDO=Go back to when it worked? Nothing is deleted (y = mods and mod settings, m = mods only, n = no): "
 if /i "%UNDO%"=="y" "%JAVA%" -jar "%JAR%" goback "%PACK%" go & exit /b
 if /i "%UNDO%"=="m" "%JAVA%" -jar "%JAR%" goback "%PACK%" go-mods & exit /b
 echo.
@@ -165,6 +235,6 @@ exit
 
 :try
 if defined JAVA exit /b
-if not "%~1"=="java" if not exist "%~1" exit /b
+if not "%~1"=="java.exe" if not exist "%~1" exit /b
 "%~1" -jar "%JAR%" --help >nul 2>&1 && set "JAVA=%~1"
 exit /b

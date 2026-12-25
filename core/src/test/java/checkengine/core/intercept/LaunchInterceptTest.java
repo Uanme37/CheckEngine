@@ -124,7 +124,7 @@ class LaunchInterceptTest {
         checkengine.core.scan.Changes changes = new checkengine.core.scan.Changes("2026-11-27T20:25", java.util.List.of(
                 new checkengine.core.scan.Changes.Change(checkengine.core.scan.Changes.Type.CONFIG, null,
                         "config/demo-client.toml", null, "changed", null)));
-        assertTrue(LaunchIntercept.changedLines(changes).contains("* changed config/demo-client.toml"),
+        assertTrue(LaunchIntercept.changedLines(changes).contains("Changed: config/demo-client.toml"),
                 String.valueOf(LaunchIntercept.changedLines(changes)));
     }
 

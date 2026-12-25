@@ -13,6 +13,12 @@ import java.util.List;
 public record ModInfo(String modId, String version, String displayName, List<Dependency> dependencies,
                       String displayTest, String authors) {
 
+    public ModInfo {
+        version = Clean.line(version, Clean.VERSION);
+        displayName = Clean.line(displayName, Clean.NAME);
+        authors = Clean.line(authors, Clean.TEXT);
+    }
+
     public ModInfo(String modId, String version, String displayName, List<Dependency> dependencies, String displayTest) {
         this(modId, version, displayName, dependencies, displayTest, null);
     }

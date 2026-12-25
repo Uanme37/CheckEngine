@@ -159,7 +159,7 @@ final class HubScreen {
         int shown = st.warnings(), problems = st.problems();
         // the words give the lamp's reason (TitleButtonState.says): a slower start is said, never "Started fine"
         String state = switch (st.says(d.crashedSince())) {
-            case CRASHED -> tr("checkengine.health.state.crashed");
+            case CRASHED -> checkengine.core.scan.StartLog.crashedLine(d.lamps(), checkengine.core.crash.CrashDoctor.latestCrashTime(FMLPaths.GAMEDIR.get()));
             case PROBLEMS -> problems == 1 ? tr("checkengine.health.state.problem") : tr("checkengine.health.state.problems", problems);
             case SLOWER -> tr("checkengine.health.state.slower");
             case WARNINGS -> shown == 1 ? tr("checkengine.health.state.warning") : tr("checkengine.health.state.warnings", shown);
@@ -183,7 +183,7 @@ final class HubScreen {
                 tab == LAST_CRASH ? lastCrash(d) : List.of()));
         List<Card.Button> left = new ArrayList<>();
         left.add(new Card.Button("settings", tr("checkengine.settings.name")));
-        if (tab == GO_BACK && d.canGoBack()) left.add(new Card.Button("goback", tr("checkengine.health.go_back")));
+        if (tab == GO_BACK && d.canGoBack()) left.add(new Card.Button("goback", tr("checkengine.crash.go_back")));
         if (tab == GO_BACK && d.undo() != null) left.add(new Card.Button("putback", tr("checkengine.goback.put_back")));
         if (tab == LAST_CRASH && d.crash() != null) left.add(new Card.Button("crash", tr("checkengine.health.open_crash")));
         if (tab == WARNINGS && d.open() > 0) left.add(new Card.Button("hide", tr("checkengine.warnings.hide")));

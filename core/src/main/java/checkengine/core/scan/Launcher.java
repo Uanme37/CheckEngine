@@ -20,6 +20,7 @@ public enum Launcher {
     FTB("FTB App", false),
     ATLAUNCHER("ATLauncher", false),
     MINECRAFT("the Minecraft Launcher", true), // never touches the mods folder (on since 0.31)
+    MINECRAFT_STORE("the Minecraft Launcher from the Microsoft Store", false), // not tried by hand yet (0.31.4)
     /** No launcher's files, or the files of more than one. */
     UNKNOWN(null, false),
     /** A development game (not a player's): everything stays on, so Check Engine can be tried there. */
@@ -50,6 +51,12 @@ public enum Launcher {
     public record Found(Launcher launcher, List<Launcher> seen) {
     }
 
+    /** Whether this game folder sits in a Prism Launcher or MultiMC instance, whatever else was left in it. */
+    public static boolean prismLike(Path gameDir) {
+        List<Launcher> seen = detect(gameDir).seen();
+        return seen.contains(PRISM) || seen.contains(MULTIMC);
+    }
+
     /** The launcher of the game in {@code gameDir}, by that launcher's own files only. */
     public static Found detect(Path gameDir) {
         List<Launcher> seen = new ArrayList<>();
@@ -75,8 +82,10 @@ public enum Launcher {
         // ATLauncher: instance.json in the game folder, with its disabledmods folder or its own settings two folders up
         else if (instanceJson && (Files.isDirectory(dir.resolve("disabledmods"))
                 || upUp != null && Files.isRegularFile(upUp.resolve("configs").resolve("ATLauncher.json")))) seen.add(ATLAUNCHER);
-        // the Minecraft Launcher: its profiles file in .minecraft
-        if (Files.isRegularFile(dir.resolve("launcher_profiles.json"))) seen.add(MINECRAFT);
+        // the Minecraft Launcher: its profiles file in .minecraft. The Microsoft Store one writes its own beside it, and
+        // with both there nothing says which of the two runs the game: then it counts as the Store's (0.31.4)
+        if (Files.isRegularFile(dir.resolve("launcher_profiles_microsoft_store.json"))) seen.add(MINECRAFT_STORE);
+        else if (Files.isRegularFile(dir.resolve("launcher_profiles.json"))) seen.add(MINECRAFT);
         return new Found(seen.size() == 1 ? seen.get(0) : UNKNOWN, List.copyOf(seen));
     }
 
@@ -109,7 +118,8 @@ public enum Launcher {
      */
     public static String undoLine(Launcher l) {
         if (l == null || l.movesJars()) return null;
-        return (l.shown() == null ? "This launcher" : l.shown()) + " is untested; this only puts back what Check Engine changed earlier.";
+        String name = l.shown() == null ? "This launcher" : l.shown();
+        return Character.toUpperCase(name.charAt(0)) + name.substring(1) + " is untested; this only puts back what Check Engine changed earlier.";
     }
 
     /** The same for this game. */
@@ -132,6 +142,9 @@ public enum Launcher {
     public static String lockedLine(Launcher l) {
         if (l == null || l.movesJars()) return null;
         String name = l.shown() == null ? "this launcher" : l.shown();
-        return "Check Engine can't switch mods on or off in " + name + " yet. You can do it in the launcher yourself.";
+        return "Check Engine can't switch mods on or off in " + name + " yet. " + (l == MINECRAFT_STORE
+                // it has no switch for a mod of its own
+                ? "You can do it yourself in the mods folder: add .disabled to the end of the file's name."
+                : "You can do it in the launcher yourself.");
     }
 }

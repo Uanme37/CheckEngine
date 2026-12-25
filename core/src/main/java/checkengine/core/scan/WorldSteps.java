@@ -46,6 +46,20 @@ public final class WorldSteps {
     }
 
     /**
+     * The game's own world starts opening. Without a title screen before it (the launcher joined it directly), startup
+     * has worked from here on: a crash before the player is in is the world's, not a start that failed (0.31.4).
+     */
+    public static void worldOpens(Path checkEngineFolder) {
+        joining();
+        try {
+            LaunchRecord.Launch now = LaunchRecord.current(checkEngineFolder);
+            if (now != null && !now.gotIn()) GoodLaunch.reachedWorld(checkEngineFolder);
+        } catch (Throwable ignored) {
+            // never the game's problem
+        }
+    }
+
+    /**
      * A server is being joined ("Connecting" opens): as {@link #joining}, and only flags are set here, on the game's
      * thread: no file is touched while "Connecting" opens (0.31: the Forge join hang). The helper started by
      * {@link #watchJoins} writes "joining" when the join is still going on {@link #JOIN_MARK_MS} later.

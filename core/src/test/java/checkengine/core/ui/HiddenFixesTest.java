@@ -40,7 +40,6 @@ class HiddenFixesTest {
         NEVER_SHOWN.put("checkengine.crash.go_back", "Crash Help's Go back button");
         NEVER_SHOWN.put("checkengine.crash.find", "Crash Help's Find the Bad Mod button");
         NEVER_SHOWN.put("checkengine.crash.fix.go_back", "only next to the Go back button");
-        NEVER_SHOWN.put("checkengine.health.go_back", "Modpack Health's Go back button");
         NEVER_SHOWN.put("checkengine.health.goback.", "the Go back tab's plan and Put it back line: the tab shows one line instead");
         NEVER_SHOWN.put("checkengine.tip.go_back", "tooltip of a hidden button");
         NEVER_SHOWN.put("checkengine.join.fix", "Fix it on join: not offered");

@@ -2,6 +2,8 @@ package checkengine.early;
 
 import checkengine.core.model.Dependency;
 import checkengine.core.model.ModInfo;
+import checkengine.core.model.ModJar;
+import checkengine.core.scan.LanguageNeeds;
 import checkengine.core.scan.LoadBlockers.Blocker;
 import checkengine.core.scan.LoadBlockers.Kind;
 import java.util.ArrayList;
@@ -10,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import checkengine.core.version.VersionRange;
 import net.neoforged.fml.loading.FMLConfig;
@@ -27,7 +30,8 @@ import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 final class DependencyRules {
     private DependencyRules() {}
 
-    static List<Blocker> check(List<IModFile> files) {
+    /** @param jars every jar of the mods folder, only read when a language seems missing; may give null */
+    static List<Blocker> check(List<IModFile> files, Supplier<List<ModJar>> jars) {
         // Like NeoForge, when a mod id shows up twice only the newest copy counts.
         Map<String, IModInfo> mods = new LinkedHashMap<>();
         for (IModFile file : files) {
@@ -62,21 +66,22 @@ final class DependencyRules {
                 }
             }
         }
+        out.addAll(LanguageNeeds.missing(languages(files), versions.keySet(), jars, ModJar.Kind.NEOFORGE));
         return out;
     }
 
     /** Mods packed inside the jars (META-INF/jarjar), newest copy of each, that no top-level jar provides. */
     static Map<String, ArtifactVersion> bundled(List<IModFile> files, Map<String, ArtifactVersion> topLevel) {
-        Map<String, ArtifactVersion> out = new HashMap<>();
+        List<ModInfo> packedIn = new ArrayList<>();
         for (IModFile file : files) {
             java.nio.file.Path path = file.getFilePath();
             if (path == null || !java.nio.file.Files.isRegularFile(path)) continue;
-            for (ModInfo nested : checkengine.core.scan.JarReader.read(path).nestedMods()) {
-                if (topLevel.containsKey(nested.modId()) || nested.version() == null) continue;
-                ArtifactVersion v = new DefaultArtifactVersion(nested.version());
-                out.merge(nested.modId(), v, (a, b) -> a.compareTo(b) >= 0 ? a : b);
-            }
+            packedIn.addAll(checkengine.core.scan.JarReader.read(path).nestedMods());
         }
+        Map<String, ArtifactVersion> out = new HashMap<>();
+        checkengine.core.scan.PackedIn.versions(packedIn).forEach((id, v) -> {
+            if (!topLevel.containsKey(id)) out.put(id, new DefaultArtifactVersion(v));
+        });
         return out;
     }
 
@@ -97,6 +102,17 @@ final class DependencyRules {
     }
 
     // FML 11's version support matrix only adds exceptions for Minecraft 1.21.8, so on 26.1 this is the plain rule.
+    /** The language each mod is written in: the loader stops without it, but doesn't count it as a needed mod. */
+    private static List<LanguageNeeds.Need> languages(List<IModFile> files) {
+        List<LanguageNeeds.Need> out = new ArrayList<>();
+        for (IModFile file : files) {
+            if (file.getModFileInfo() == null) continue;
+            file.getModFileInfo().requiredLanguageLoaders().forEach(l -> file.getModInfos()
+                    .forEach(m -> out.add(new LanguageNeeds.Need(m.getModId(), m.getDisplayName(), l.languageName()))));
+        }
+        return out;
+    }
+
     private static boolean notContained(IModInfo.ModVersion dep, Map<String, ArtifactVersion> versions) {
         String id = dep.getModId();
         return !(versions.containsKey(id) && (dep.getVersionRange().containsVersion(versions.get(id))
