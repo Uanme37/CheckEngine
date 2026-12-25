@@ -155,6 +155,8 @@ class NothingLostTest {
 
     @Test
     void stopGoesOnPastALockedJarNamesItAndTheNextStartSwitchesItOn() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").startsWith("Windows"),
+                "only Windows can lock a single file");
         for (String id : List.of("a", "b", "c", "d", "e", "f")) mod(id);
         StripMine.State s = StripMine.start(mods, ce, "x", true, true);
         String first = s.disabled().get(0);
